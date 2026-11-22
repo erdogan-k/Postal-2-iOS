@@ -137,13 +137,19 @@ pub(crate) fn report(line: &str) {
     append_log(&format!("{} {line}\n", unix_secs()));
 }
 
-/// Ajustes de render para Android: antialiasing (MSAA) apagado en las cámaras 3D. Bevy lo activa
-/// por defecto en 4x; en la GPU del teléfono es de lo que más ancho de banda consume.
-pub(crate) fn render_tune(mut commands: Commands, cams: Query<Entity, Added<Camera3d>>) {
+/// Ajustes de render para Android. El MSAA queda apagado en las cámaras 3D (es lo que más ancho de
+/// banda consume en la GPU del teléfono), pero sin ningún antialiasing los bordes se ven dentados.
+/// Para compensarlo, la cámara principal (orden 0) lleva FXAA: un filtro de postproceso barato que
+/// suaviza los bordes sin multiplicar el coste de cada frame. Las cámaras auxiliares (cielo en
+/// orden -1, arma en primera persona en 50, lienzo en 110) no lo llevan, para no repetir el filtro.
+pub(crate) fn render_tune(mut commands: Commands, cams: Query<(Entity, &Camera), Added<Camera3d>>) {
     if !cfg!(target_os = "android") {
         return;
     }
-    for e in &cams {
+    for (e, cam) in &cams {
         commands.entity(e).insert(Msaa::Off);
+        if cam.order == 0 {
+            commands.entity(e).insert(bevy::anti_alias::fxaa::Fxaa::default());
+        }
     }
 }
