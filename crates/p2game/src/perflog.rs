@@ -38,7 +38,7 @@ fn open_log(st: &mut PerfState) {
     let _ = st;
 }
 
-fn unix_secs() -> u64 {
+pub(crate) fn unix_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -49,6 +49,7 @@ pub(crate) fn perf_system(
     mut texts: Query<&mut Text, With<FpsText>>,
     overlay: Query<&Visibility, With<crate::touchctl::OverlayPart>>,
     meshes: Query<&Visibility, bevy::ecs::query::Or<(bevy::prelude::With<Mesh3d>, bevy::prelude::With<Mesh2d>)>>,
+    touch: Res<crate::touchctl::TouchCtl>,
 ) {
     if !cfg!(target_os = "android") {
         return;
@@ -92,9 +93,10 @@ pub(crate) fn perf_system(
         let mesh_total = meshes.iter().count();
         let mesh_vis = meshes.iter().filter(|v| !matches!(v, Visibility::Hidden)).count();
         let line = format!(
-            "{} fps={fps:.1} media_ms={avg:.2} peor_ms={worst:.1} frames={} overlay={visible}/{total} mallas={mesh_vis}/{mesh_total}\n",
+            "{} fps={fps:.1} media_ms={avg:.2} peor_ms={worst:.1} frames={} overlay={visible}/{total} mallas={mesh_vis}/{mesh_total} menu={}\n",
             unix_secs(),
-            st.frames
+            st.frames,
+            touch.menu
         );
         if let Some(f) = st.file.as_mut() {
             let _ = f.write_all(line.as_bytes());
@@ -121,7 +123,7 @@ pub(crate) fn install_panic_hook() {
 }
 
 #[cfg(target_os = "android")]
-fn append_log(text: &str) {
+pub(crate) fn append_log(text: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
         let _ = f.write_all(text.as_bytes());
     }
@@ -135,13 +137,19 @@ pub(crate) fn report(line: &str) {
     append_log(&format!("{} {line}\n", unix_secs()));
 }
 
-/// Ajustes de render para Android: antialiasing (MSAA) apagado en las cámaras 3D. Bevy lo activa
-/// por defecto en 4x; en la GPU del teléfono es de lo que más ancho de banda consume.
-pub(crate) fn render_tune(mut commands: Commands, cams: Query<Entity, Added<Camera3d>>) {
+/// Ajustes de render para Android. El MSAA queda apagado en las cámaras 3D (es lo que más ancho de
+/// banda consume en la GPU del teléfono), pero sin ningún antialiasing los bordes se ven dentados.
+/// Para compensarlo, la cámara principal (orden 0) lleva FXAA: un filtro de postproceso barato que
+/// suaviza los bordes sin multiplicar el coste de cada frame. Las cámaras auxiliares (cielo en
+/// orden -1, arma en primera persona en 50, lienzo en 110) no lo llevan, para no repetir el filtro.
+pub(crate) fn render_tune(mut commands: Commands, cams: Query<(Entity, &Camera), Added<Camera3d>>) {
     if !cfg!(target_os = "android") {
         return;
     }
-    for e in &cams {
+    for (e, cam) in &cams {
         commands.entity(e).insert(Msaa::Off);
+        if cam.order == 0 {
+            commands.entity(e).insert(bevy::anti_alias::fxaa::Fxaa::default());
+        }
     }
 }
