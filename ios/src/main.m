@@ -1,0 +1,136 @@
+#import <UIKit/UIKit.h>
+#import "p2ios.h"
+
+static BOOL p2_is_valid_game_dir(NSString *dir) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:dir error:nil];
+    if (!items) return NO;
+    BOOL hasSystem = NO;
+    BOOL hasMaps = NO;
+    for (NSString *name in items) {
+        NSString *lower = name.lowercaseString;
+        NSString *full = [dir stringByAppendingPathComponent:name];
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:full isDirectory:&isDir] || !isDir) continue;
+        if ([lower isEqualToString:@"system"]) hasSystem = YES;
+        if ([lower isEqualToString:@"maps"]) hasMaps = YES;
+    }
+    return hasSystem && hasMaps;
+}
+
+static NSString *p2_documents_dir(void) {
+    NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    return paths.firstObject;
+}
+
+static void p2_ensure_placeholder_folder(void) {
+    NSString *docs = p2_documents_dir();
+    if (!docs) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *target = [docs stringByAppendingPathComponent:@"Postal2"];
+    [fm createDirectoryAtPath:target withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *readme = [target stringByAppendingPathComponent:@"README_PUT_GAME_FILES_HERE.txt"];
+    if (![fm fileExistsAtPath:readme]) {
+        NSString *text =
+            @"Copy your legally owned POSTAL 2 PC/Steam game folders here:\n"
+            @"  System/\n"
+            @"  Maps/\n"
+            @"  Textures/\n"
+            @"  Sounds/\n"
+            @"  StaticMeshes/\n"
+            @"  Animations/\n"
+            @"  Music/\n"
+            @"  KarmaData/\n\n"
+            @"Then close and relaunch the Postal 2 app.\n";
+        [text writeToFile:readme atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+}
+
+static BOOL p2_has_game_data(void) {
+    NSString *docs = p2_documents_dir();
+    if (!docs) return NO;
+    NSArray<NSString *> *candidates = @[
+        [docs stringByAppendingPathComponent:@"Postal2"],
+        [docs stringByAppendingPathComponent:@"POSTAL2Complete"],
+        [docs stringByAppendingPathComponent:@"POSTAL 2"],
+        [docs stringByAppendingPathComponent:@"Postal 2"],
+        [docs stringByAppendingPathComponent:@"POSTAL2"],
+        docs,
+    ];
+    for (NSString *c in candidates) {
+        if (p2_is_valid_game_dir(c)) return YES;
+    }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *entry in [fm contentsOfDirectoryAtPath:docs error:nil]) {
+        NSString *full = [docs stringByAppendingPathComponent:entry];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:full isDirectory:&isDir] && isDir && p2_is_valid_game_dir(full)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+@interface SetupAppDelegate : UIResponder <UIApplicationDelegate>
+@property (strong, nonatomic) UIWindow *window;
+@end
+
+@implementation SetupAppDelegate
+
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    p2_ensure_placeholder_folder();
+
+    self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    UIViewController *vc = [[UIViewController alloc] init];
+    vc.view.backgroundColor = [UIColor colorWithRed:0.08 green:0.08 blue:0.10 alpha:1.0];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    title.text = @"POSTAL 2 (iOS Native Port)";
+    title.textColor = [UIColor colorWithRed:0.95 green:0.55 blue:0.15 alpha:1.0];
+    title.font = [UIFont boldSystemFontOfSize:24.0];
+    title.textAlignment = NSTextAlignmentCenter;
+
+    UILabel *body = [[UILabel alloc] init];
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    body.numberOfLines = 0;
+    body.textColor = [UIColor colorWithWhite:0.92 alpha:1.0];
+    body.font = [UIFont systemFontOfSize:16.0];
+    body.textAlignment = NSTextAlignmentCenter;
+    body.text =
+        @"Oyun dosyalari bulunamadi.\n\n"
+        @"1. iPhone/iPad 'Dosyalar' (Files) uygulamasini acin.\n"
+        @"2. 'iPhone'umda / Postal 2 / Postal2' klasorune gidin.\n"
+        @"3. Orijinal PC/Steam POSTAL 2 klasorlerini (System, Maps, Textures, Sounds, StaticMeshes, Animations, Music, KarmaData) buraya kopyalayin.\n"
+        @"4. Uygulamayi kapatip yeniden acin.";
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, body]];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 18.0;
+    stack.alignment = UIStackViewAlignmentFill;
+
+    [vc.view addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerYAnchor constraintEqualToAnchor:vc.view.centerYAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.leadingAnchor constant:32.0],
+        [stack.trailingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.trailingAnchor constant:-32.0],
+    ]];
+
+    self.window.rootViewController = vc;
+    [self.window makeKeyAndVisible];
+    return YES;
+}
+
+@end
+
+int main(int argc, char *argv[]) {
+    @autoreleasepool {
+        p2_ensure_placeholder_folder();
+        if (p2_has_game_data()) {
+            postal2_ios_main();
+            return 0;
+        }
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass([SetupAppDelegate class]));
+    }
+}

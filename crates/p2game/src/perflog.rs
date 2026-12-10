@@ -8,8 +8,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
 
-#[cfg(target_os = "android")]
-const LOG_PATH: &str = "/storage/emulated/0/Android/data/com.postal2.app/files/game_log.txt";
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn log_path() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        Some(std::path::PathBuf::from("/storage/emulated/0/Android/data/com.postal2.app/files/game_log.txt"))
+    }
+    #[cfg(target_os = "ios")]
+    {
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Documents/game_log.txt"))
+    }
+}
 
 #[derive(Resource, Default)]
 pub(crate) struct PerfState {
@@ -25,12 +34,12 @@ pub(crate) struct PerfState {
 pub(crate) struct FpsText;
 
 fn open_log(st: &mut PerfState) {
-    #[cfg(target_os = "android")]
-    {
-        if let Some(dir) = std::path::Path::new(LOG_PATH).parent() {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if let Some(path) = log_path() {
+        if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
             let _ = writeln!(f, "--- sesión {} ---", unix_secs());
             st.file = Some(f);
         }
@@ -51,7 +60,7 @@ pub(crate) fn perf_system(
     meshes: Query<&Visibility, bevy::ecs::query::Or<(bevy::prelude::With<Mesh3d>, bevy::prelude::With<Mesh2d>)>>,
     touch: Res<crate::touchctl::TouchCtl>,
 ) {
-    if !cfg!(target_os = "android") {
+    if !cfg!(any(target_os = "android", target_os = "ios")) {
         return;
     }
     if !st.spawned {
@@ -111,7 +120,7 @@ pub(crate) fn perf_system(
 /// Escribe en `game_log.txt` cualquier pánico con su traza. En Android el mensaje de pánico no
 /// llega a logcat por la salida estándar, así que sin esto el crash no deja rastro.
 pub(crate) fn install_panic_hook() {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -122,18 +131,20 @@ pub(crate) fn install_panic_hook() {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) fn append_log(text: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
-        let _ = f.write_all(text.as_bytes());
+    if let Some(path) = log_path() {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(text.as_bytes());
+        }
     }
 }
 
 /// Línea de informe (reparto de cada frame, distribución de tiempos). En escritorio va a la salida
-/// estándar; en Android también a `game_log.txt`, con la hora.
+/// estándar; en Android/iOS también a `game_log.txt`, con la hora.
 pub(crate) fn report(line: &str) {
     println!("{line}");
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     append_log(&format!("{} {line}\n", unix_secs()));
 }
 
@@ -143,7 +154,7 @@ pub(crate) fn report(line: &str) {
 /// suaviza los bordes sin multiplicar el coste de cada frame. Las cámaras auxiliares (cielo en
 /// orden -1, arma en primera persona en 50, lienzo en 110) no lo llevan, para no repetir el filtro.
 pub(crate) fn render_tune(mut commands: Commands, cams: Query<(Entity, &Camera), Added<Camera3d>>) {
-    if !cfg!(target_os = "android") {
+    if !cfg!(any(target_os = "android", target_os = "ios")) {
         return;
     }
     for (e, cam) in &cams {

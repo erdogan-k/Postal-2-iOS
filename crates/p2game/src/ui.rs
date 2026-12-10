@@ -63,10 +63,10 @@ pub(crate) fn install(app: &mut App, sim: &mut Sim, game_root: &std::path::Path)
         .add_systems(bevy::prelude::Update, crate::perflog::perf_system)
         .add_systems(bevy::prelude::Update, crate::perflog::render_tune);
     app.add_plugins(CanvasPlugin { lib, clear: None }).insert_non_send(UiState { front, smoke, shots: Vec::new() });
-    // PRUEBA (Android): cámara de limpieza. Las cámaras 3D y de lienzo no borran el fondo, así que
+    // PRUEBA (Android/iOS): cámara de limpieza. Las cámaras 3D y de lienzo no borran el fondo, así que
     // sin esto cada frame se dibuja encima del anterior. Esta cámara (orden -2) borra a negro y no
     // dibuja nada (capa 31 vacía), y siempre va antes que las demás.
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         app.world_mut().spawn((
             bevy::prelude::Camera2d,
             bevy::prelude::Camera {
@@ -81,7 +81,7 @@ pub(crate) fn install(app: &mut App, sim: &mut Sim, game_root: &std::path::Path)
 
 /// Diagnóstico (no cambia el juego): en menú, cada 120 frames activa el perfilador del VM y, al
 /// cerrar la ventana, escribe en game_log.txt los eventos y natives de script más caros.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn script_menu_diag(vm: &mut uscript::vm::Vm, frames: u32) {
     let f = frames % 120;
     if f == 0 {
@@ -100,7 +100,7 @@ fn script_menu_diag(vm: &mut uscript::vm::Vm, frames: u32) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn script_menu_diag(_vm: &mut uscript::vm::Vm, _frames: u32) {}
 
 #[allow(clippy::too_many_arguments)]

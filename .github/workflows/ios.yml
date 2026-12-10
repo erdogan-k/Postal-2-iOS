@@ -1,0 +1,65 @@
+name: ios
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["main", "master", "ios/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ios
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build Rust static library (aarch64-apple-ios)
+        run: |
+          cargo build --profile dist -p p2ios --lib --target aarch64-apple-ios
+          mkdir -p ios/lib
+          cp target/aarch64-apple-ios/dist/libpostal2_ios.a ios/lib/libpostal2_ios.a
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned iOS app
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project Postal2.xcodeproj \
+            -scheme Postal2 \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          rm -rf Payload Postal2-iOS-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Postal2.app Payload/Postal2.app
+          zip -qry Postal2-iOS-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: postal2-ios-ipa
+          path: ios/Postal2-iOS-unsigned.ipa

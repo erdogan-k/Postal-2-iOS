@@ -150,7 +150,19 @@ pub(crate) fn initial_window(vm: &mut Vm, title: String) -> Window {
         // The exact video mode is picked in `apply` once the monitors are known.
         Mode::Fullscreen => WindowMode::Fullscreen(MonitorSelection::Primary, VideoModeSelection::Current),
     };
-    v.dirty = v.mode == Mode::Fullscreen;
+    #[cfg(target_os = "ios")]
+    {
+        w.resizable = false;
+        w.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
+        w.recognize_rotation_gesture = false;
+        w.prefers_home_indicator_hidden = true;
+        w.prefers_status_bar_hidden = true;
+        v.dirty = false;
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        v.dirty = v.mode == Mode::Fullscreen;
+    }
     // Where the user last left the window (position and size), for every windowed launch.
     crate::window_memory::apply_saved(&mut w);
     if let (WindowMode::Windowed, Some((_, _, sw, sh))) = (w.mode, crate::window_memory::saved()) {
@@ -436,7 +448,9 @@ fn open_url(url: &str) {
     let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "ios")]
+    let r: std::io::Result<std::process::Child> = Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "open_url unsupported on iOS"));
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios")))]
     let r = std::process::Command::new("xdg-open").arg(url).spawn();
     if let Err(e) = r {
         eprintln!("open {url}: {e}");

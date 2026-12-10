@@ -1,0 +1,47 @@
+name: Postal2
+options:
+  bundleIdPrefix: com.postal2
+  deploymentTarget:
+    iOS: "16.0"
+
+targets:
+  Postal2:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: src
+      - path: assets
+        type: folder
+    settings:
+      base:
+        PRODUCT_NAME: Postal2
+        PRODUCT_BUNDLE_IDENTIFIER: com.postal2.ios
+        INFOPLIST_FILE: Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_BITCODE: NO
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/lib"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lpostal2_ios"
+          - "-liconv"
+          - "-lz"
+          - "-lc++"
+        CODE_SIGN_STYLE: Manual
+    dependencies:
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: UIKit.framework
+      - sdk: Foundation.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreMotion.framework
+      - sdk: CoreAudio.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: GameController.framework
+      - sdk: CoreHaptics.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: UniformTypeIdentifiers.framework

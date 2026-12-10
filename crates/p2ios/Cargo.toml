@@ -1,0 +1,35 @@
+[package]
+name = "p2ios"
+description = "iOS entry point for the POSTAL 2 host: builds libpostal2_ios.a (staticlib) and reuses the desktop window modules by path"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "postal2_ios"
+crate-type = ["staticlib"]
+
+# The window modules included by path use these crates directly, so they must be dependencies here too.
+# Same set as p2game's `window` feature.
+[dependencies]
+upkg.workspace = true
+p2touch = { path = "../p2touch" }
+p2game = { path = "../p2game" }
+uscript = { path = "../uscript" }
+p2nav = { path = "../p2nav" }
+p2anim = { path = "../p2anim" }
+glam = "0.32"
+p2sound = { path = "../p2sound", features = ["device"] }
+p2movie = { path = "../p2movie", default-features = false }
+p2matinee = { path = "../p2matinee" }
+p2save = { path = "../p2save" }
+p2physics = { path = "../p2physics" }
+p2collide = { path = "../p2collide" }
+p2view = { path = "../p2view" }
+p2canvas = { path = "../p2canvas" }
+p2input = { path = "../p2input", features = ["bevy"] }
+p2fx = { path = "../p2fx" }
+# Same winit as bevy_winit: window resize requests from the video settings (settings.rs).
+winit = { version = "0.30", default-features = false }
+# Standard Bevy on iOS uses winit (UIKit) + wgpu (Metal) natively.
+bevy = { version = "0.19" }
