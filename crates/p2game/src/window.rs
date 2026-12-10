@@ -487,20 +487,20 @@ fn travel(
     for e in &loading {
         commands.entity(e).despawn();
     }
-    println!("travel: {map}{opts}");
+    crate::perflog::report(&format!("travel: {map}{opts}"));
     let sim = &mut *sim;
     // `?load=N` (no map): the Load Game menu asks for a save slot, not a level.
     if map.split('#').next().unwrap_or("").is_empty() {
         match p2game::boot::url_option(&opts, "load").and_then(|s| s.trim_end_matches('#').parse::<i32>().ok()) {
             Some(n) => p2game::save::request_load(n),
-            None => eprintln!("travel with no map and no ?load: ignored ({opts})"),
+            None => crate::perflog::report(&format!("travel with no map and no ?load: ignored ({opts})")),
         }
         return;
     }
     let t_travel = std::time::Instant::now();
     *TRAVEL_START.lock().unwrap_or_else(|p| p.into_inner()) = Some(t_travel);
     if !sim.game.travel(&map, &opts) {
-        eprintln!("travel to {map} failed: map not found");
+        crate::perflog::report(&format!("travel to {map} failed: map not found"));
         return;
     }
     println!("load: travel boot {:.2} s", t_travel.elapsed().as_secs_f32());

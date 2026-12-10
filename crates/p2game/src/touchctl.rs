@@ -19,8 +19,8 @@ const STICK_COMMANDS: [&str; 4] = ["MoveForward", "MoveBack", "StrafeLeft", "Str
 /// Stick deflection (0..1) before a direction counts as pressed.
 const STICK_DEADZONE: f32 = 0.3;
 /// A press that stays this close (px) and this short (s) is a tap.
-const TAP_SLOP_PX: f32 = 16.0;
-const TAP_MAX_SECS: f32 = 0.3;
+const TAP_SLOP_PX: f32 = 24.0;
+const TAP_MAX_SECS: f32 = 0.5;
 
 #[derive(Clone, Copy)]
 enum Zone {
@@ -40,10 +40,18 @@ struct Finger {
     held: Vec<(&'static str, Key)>,
 }
 
+struct PendingTap {
+    pos: (f32, f32),
+    frame: u8,
+}
+
 #[derive(Resource)]
 pub(crate) struct TouchCtl {
     pub(crate) layout: Layout,
     fingers: HashMap<u64, Finger>,
+    /// Queued menu tap: moves mouse first, then presses on frame 1 and releases on frame 3
+    /// (UWindow ignores Press+Release on the same frame).
+    pending_tap: Option<PendingTap>,
     /// Stick deflection this frame (-1..1 each axis), for the knob. None when not touched.
     pub(crate) knob: Option<(f32, f32)>,
     /// True while a menu owns the input: the overlay is hidden then.
@@ -84,7 +92,7 @@ impl TouchCtl {
                 }
             }
         }
-        TouchCtl { layout, fingers: HashMap::new(), knob: None, menu: false, reload_in: 0.0, mtime: None }
+        TouchCtl { layout, fingers: HashMap::new(), pending_tap: None, knob: None, menu: false, reload_in: 0.0, mtime: None }
     }
 }
 
@@ -161,10 +169,31 @@ pub(crate) fn frame(
     let mut out = TouchFrame { events: Vec::new(), mouse: None };
     ctl.knob = None;
 
+    // Advance any in-flight multi-frame menu tap (Move -> Press -> Release across frames).
+    if let Some(mut tap) = ctl.pending_tap.take() {
+        if menu {
+            out.mouse = Some(tap.pos);
+            tap.frame += 1;
+            match tap.frame {
+                1 => {
+                    out.events.push(ev(Key::LEFT_MOUSE, KeyAction::Press, 0.0));
+                    ctl.pending_tap = Some(tap);
+                }
+                2 => {
+                    ctl.pending_tap = Some(tap);
+                }
+                _ => {
+                    out.events.push(ev(Key::LEFT_MOUSE, KeyAction::Release, 0.0));
+                }
+            }
+        }
+    }
+
     // New fingers: which zone they start in.
     for t in touches.iter_just_pressed() {
         let p = t.position();
         let zone = if menu {
+            out.mouse = Some((p.x * scale, p.y * scale));
             Zone::Look
         } else if let Some(a) = layout.hit(p.x, p.y, w, h) {
             Zone::Button(a)
@@ -258,9 +287,10 @@ pub(crate) fn frame(
             out.events.push(ev(k, KeyAction::Release, 0.0));
         }
         if menu && (f.last - f.start).length() <= TAP_SLOP_PX && f.age <= TAP_MAX_SECS {
-            out.mouse = Some((f.last.x * scale, f.last.y * scale));
-            out.events.push(ev(Key::LEFT_MOUSE, KeyAction::Press, 0.0));
-            out.events.push(ev(Key::LEFT_MOUSE, KeyAction::Release, 0.0));
+            let pos = (f.last.x * scale, f.last.y * scale);
+            out.mouse = Some(pos);
+            // Queue Press on frame +1 and Release on frame +3 so UWindow updates MouseWindow first.
+            ctl.pending_tap = Some(PendingTap { pos, frame: 0 });
         }
     }
     out
