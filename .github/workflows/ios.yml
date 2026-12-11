@@ -28,9 +28,9 @@ jobs:
 
       - name: Build Rust static library (aarch64-apple-ios)
         run: |
-          cargo build --profile dist -p p2ios --lib --target aarch64-apple-ios
+          cargo build --profile qa -p p2ios --lib --target aarch64-apple-ios
           mkdir -p ios/lib
-          cp target/aarch64-apple-ios/dist/libpostal2_ios.a ios/lib/libpostal2_ios.a
+          cp target/aarch64-apple-ios/qa/libpostal2_ios.a ios/lib/libpostal2_ios.a
 
       - name: Generate Xcode project
         working-directory: ios

@@ -148,11 +148,30 @@ pub(crate) fn ui_frame(
     // Physical pixels per logical point: the UI works in physical pixels, touches come in logical.
     let scale = win.physical_width() as f32 / win.width().max(1.0);
     let touched = crate::touchctl::frame(&mut touch, &touches, (win.width(), win.height()), capture.captured, dt, scale, &mut |c: &str| ui.front.command_key(c));
+    let had_touch_ev = !touched.events.is_empty();
     events.extend(touched.events);
     if let Some(p) = touched.mouse {
         mouse_pos = Some(p);
     }
     let out = ui.front.frame(&mut sim.game, FrameInput { events: &events, typed: &typed, mouse: mouse_pos, width: w, height: h, dt });
+    #[cfg(target_os = "ios")]
+    if had_touch_ev && out.menu_up {
+        let vm = &sim.game.world.vm;
+        if let Some(root) = ui.front.root() {
+            let mx = vm.get_prop(root, "MouseX").map(|v| v.as_float()).unwrap_or(-1.0);
+            let my = vm.get_prop(root, "MouseY").map(|v| v.as_float()).unwrap_or(-1.0);
+            let gs = vm.get_prop(root, "GUIScale").map(|v| v.as_float()).unwrap_or(-1.0);
+            let mw = vm.get_prop(root, "MouseWindow").and_then(|v| v.as_obj()).map(|o| vm.classes[vm.objects[o].class].name.as_str()).unwrap_or("None");
+            let mm = vm.get_prop(root, "MyMenu").and_then(|v| v.as_obj()).map(|o| vm.classes[vm.objects[o].class].name.as_str()).unwrap_or("None");
+            crate::perflog::report(&format!(
+                "ios-tap: win={}x{} phys={}x{} scale={scale:.2} mouse={mouse_pos:?} root_mouse=({mx:.1},{my:.1}) guiscale={gs:.2} menu={mm} mouse_win={mw}",
+                win.width(),
+                win.height(),
+                w,
+                h
+            ));
+        }
+    }
     capture.captured = out.captured;
     capture.game_look = out.game_look;
     if out.menu_up {
