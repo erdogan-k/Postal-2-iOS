@@ -149,11 +149,51 @@ pub(crate) fn ui_frame(
     let scale = win.physical_width() as f32 / win.width().max(1.0);
     let touched = crate::touchctl::frame(&mut touch, &touches, (win.width(), win.height()), capture.captured, dt, scale, &mut |c: &str| ui.front.command_key(c));
     let had_touch_ev = !touched.events.is_empty();
+    let had_touch_release = touched.events.iter().any(|e| e.key == p2input::Key::LEFT_MOUSE && e.action == p2input::Action::Release);
     events.extend(touched.events);
     if let Some(p) = touched.mouse {
         mouse_pos = Some(p);
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let (prev_menu, prev_mw) = if had_touch_release {
+        let vm = &sim.game.world.vm;
+        if let Some(root) = ui.front.root() {
+            (
+                vm.get_prop(root, "MyMenu").and_then(|v| v.as_obj()),
+                vm.get_prop(root, "MouseWindow").and_then(|v| v.as_obj()),
+            )
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
     let out = ui.front.frame(&mut sim.game, FrameInput { events: &events, typed: &typed, mouse: mouse_pos, width: w, height: h, dt });
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if had_touch_release && out.menu_up {
+        let vm = &mut sim.game.world.vm;
+        if let Some(root) = ui.front.root() {
+            let cur_menu = vm.get_prop(root, "MyMenu").and_then(|v| v.as_obj());
+            let mw = vm.get_prop(root, "MouseWindow").and_then(|v| v.as_obj()).or(prev_mw);
+            if cur_menu == prev_menu {
+                if let Some(target) = mw.filter(|&o| !vm.objects[o].deleted) {
+                    let c = vm.objects[target].class;
+                    let cls_name = vm.classes[c].name.clone();
+                    if (cls_name.contains("Choice") || cls_name.contains("Button")) && !cls_name.contains("Check") {
+                        match vm.call(c, Some(target), "Click", vec![uscript::vm::Value::Float(1.0), uscript::vm::Value::Float(1.0)]) {
+                            Ok(_) => {
+                                let after_menu = vm.get_prop(root, "MyMenu").and_then(|v| v.as_obj()).map(|o| vm.classes[vm.objects[o].class].name.as_str()).unwrap_or("None");
+                                crate::perflog::report(&format!("ios-tap: fallback Click() on {cls_name} -> menu={after_menu}"));
+                            }
+                            Err(e) => {
+                                crate::perflog::report(&format!("ios-tap: fallback Click() on {cls_name} failed: {e}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[cfg(target_os = "ios")]
     if had_touch_ev && out.menu_up {
         let vm = &sim.game.world.vm;
