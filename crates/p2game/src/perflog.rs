@@ -174,14 +174,14 @@ pub(crate) fn report(line: &str) {
 /// Para compensarlo, la cámara principal (orden 0) lleva FXAA: un filtro de postproceso barato que
 /// suaviza los bordes sin multiplicar el coste de cada frame. Las cámaras auxiliares (cielo en
 /// orden -1, arma en primera persona en 50, lienzo en 110) no lo llevan, para no repetir el filtro.
-pub(crate) fn render_tune(mut commands: Commands, cams: Query<(Entity, &Camera), Added<Camera3d>>) {
+pub(crate) fn render_tune(mut commands: Commands, cams: Query<(Entity, &Camera, Has<Camera3d>), Added<Camera>>) {
     if !cfg!(any(target_os = "android", target_os = "ios")) {
         return;
     }
-    for (e, cam) in &cams {
+    for (e, cam, is_3d) in &cams {
         commands.entity(e).insert(Msaa::Off);
         // On high-DPI Retina iOS screens, skip FXAA to save full-screen post-process VRAM.
-        if cfg!(target_os = "android") && cam.order == 0 {
+        if cfg!(target_os = "android") && is_3d && cam.order == 0 {
             commands.entity(e).insert(bevy::anti_alias::fxaa::Fxaa::default());
         }
     }

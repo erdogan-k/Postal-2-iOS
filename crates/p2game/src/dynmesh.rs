@@ -152,6 +152,22 @@ pub struct DynMeshTracker {
 }
 
 impl DynMeshTracker {
+    /// Despawns all runtime static mesh entities and clears cached meshes/textures (used on iOS travel).
+    pub fn despawn_all(&mut self, commands: &mut Commands) {
+        for (_, d) in self.actors.drain() {
+            for e in d.sections {
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.despawn();
+                }
+            }
+        }
+        self.cache.clear();
+        self.textures.clear();
+        self.ahead = None;
+        self.ahead_done.clear();
+        self.ahead_coll = None;
+    }
+
     /// Call when a level finishes loading. `rendered` are the level actors p2view already drew
     /// (their StaticMesh is saved in the map); other level actors that draw a static mesh (from
     /// their class defaults, e.g. ShovelPickup in the suburbs-3 shed) are drawn here.

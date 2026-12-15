@@ -239,9 +239,9 @@ pub fn run(cfg: BootConfig, args: Args) {
         tp.io.on_thread_spawn = Some(hook());
         plugins = plugins.set(bevy::app::TaskPoolPlugin { task_pool_options: tp });
     }
-    if std::env::var_os("P2VIEW_NO_BINDLESS").is_some() {
-        // A/B: per-material bind groups for every material (no texture binding arrays), as before
-        // the baked materials went bindless.
+    if std::env::var_os("P2VIEW_NO_BINDLESS").is_some() || cfg!(target_os = "ios") {
+        // Per-material bind groups (no texture binding arrays): avoids iOS Metal bindless
+        // argument-buffer black-screen / VRAM issues in Bevy 0.19.
         let wgpu = bevy::render::settings::WgpuSettings { disabled_features: Some(bevy::render::settings::WgpuFeatures::TEXTURE_BINDING_ARRAY), ..default() };
         plugins = plugins.set(bevy::render::RenderPlugin { render_creation: wgpu.into(), ..default() });
     }
@@ -453,11 +453,12 @@ fn travel(
     mut rig_cache: ResMut<p2anim::rig::RigCache>,
     level: Query<Entity, With<LevelEntity>>,
     vm_rigs: Query<(Entity, &crate::rigs::VmRig)>,
+    world_meshes: Query<Entity, (With<Mesh3d>, Without<LevelEntity>, Without<bevy::camera::visibility::RenderLayers>)>,
     mut windows: Query<&mut Window>,
     mut pending: Local<Option<(String, String, u8)>>,
     loading: Query<Entity, With<LoadingScreen>>,
 ) {
-    let _ = &mut rig_cache;
+    let _ = (&mut rig_cache, &world_meshes);
     // A save load (in tick_script) already replaced the level: drop the old level's render
     // entities and actor rigs the same way a travel does.
     if sim.loaded_save {
@@ -504,6 +505,12 @@ fn travel(
             // Despawn the old level and clear caches ONE frame before sim.game.travel() so Bevy
             // applies the despawns and releases old GPU/CPU assets before loading the next map.
             drop_level_entities(&mut commands, &level, &vm_rigs);
+            for e in &world_meshes {
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.despawn();
+                }
+            }
+            sim.dynmesh.despawn_all(&mut commands);
             sim.driven.clear();
             sim.merge = None;
             sim.rigs.clear();

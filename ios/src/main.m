@@ -72,6 +72,9 @@ static void p2_install_crash_handlers(void) {
     if (docs) {
         NSString *logPath = [docs stringByAppendingPathComponent:@"game_log.txt"];
         strncpy(g_crash_log_path, logPath.UTF8String, sizeof(g_crash_log_path) - 1);
+        NSString *stderrPath = [docs stringByAppendingPathComponent:@"stderr_log.txt"];
+        freopen(stderrPath.UTF8String, "w", stderr);
+        setvbuf(stderr, NULL, _IOLBF, 0);
     }
     NSSetUncaughtExceptionHandler(&p2_exception_handler);
     int sigs[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP };

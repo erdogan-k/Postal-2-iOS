@@ -92,7 +92,39 @@ impl Library {
             return p.clone();
         }
         let loaded = self.files.get(&key).and_then(|path| Package::open(path).ok()).map(Arc::new);
-        self.cache.lock().unwrap().insert(key, loaded.clone());
+        let mut cache = self.cache.lock().unwrap();
+        #[cfg(target_os = "ios")]
+        {
+            // Keep non-.u raw asset package cache under 48 MB on iOS so loading large maps
+            // (suburbs-3 / intro.fuk) never spikes RAM by +600 MB with raw .utx/.usx/.ukx bytes.
+            const MAX_ASSET_CACHE: usize = 48 * 1024 * 1024;
+            let is_asset = |p: &Package| !p.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("u"));
+            let mut total: usize = cache
+                .values()
+                .filter_map(|v| v.as_ref())
+                .filter(|p| is_asset(p))
+                .map(|p| p.data.len())
+                .sum();
+            let incoming = loaded.as_ref().filter(|p| is_asset(p)).map_or(0, |p| p.data.len());
+            if total + incoming > MAX_ASSET_CACHE {
+                let mut victims: Vec<(String, usize)> = cache
+                    .iter()
+                    .filter_map(|(k, v)| {
+                        let p = v.as_ref()?;
+                        is_asset(p).then(|| (k.clone(), p.data.len()))
+                    })
+                    .collect();
+                victims.sort_by(|a, b| b.1.cmp(&a.1));
+                for (k, sz) in victims {
+                    if total + incoming <= MAX_ASSET_CACHE {
+                        break;
+                    }
+                    cache.remove(&k);
+                    total = total.saturating_sub(sz);
+                }
+            }
+        }
+        cache.insert(key, loaded.clone());
         loaded
     }
 
