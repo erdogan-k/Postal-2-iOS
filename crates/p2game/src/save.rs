@@ -956,8 +956,9 @@ pub fn install(dir: Option<PathBuf>) {
     crate::host::register_level_hook(|host, vm| {
         host.ext.borrow_mut().push(Rc::new(SaveHost));
         // Class defaults name what BeginPlay will spawn (pawn dialog packages); the first frame
-        // adds what the live objects reference by then.
-        if std::env::var_os("P2GAME_SAVE_NO_WARM").is_none() {
+        // adds what the live objects reference by then. Skip on iOS where loading all class-default
+        // packages into Library::cache spikes RAM by +1.5 GB and triggers Jetsam OOM.
+        if !cfg!(target_os = "ios") && std::env::var_os("P2GAME_SAVE_NO_WARM").is_none() {
             warm_packages(&host.lib, vm, true);
             let lib = host.lib.clone();
             let mut done = false;
