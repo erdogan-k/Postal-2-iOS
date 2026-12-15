@@ -1727,16 +1727,30 @@ fn load_texture(o: &Obj, gpu_bc: bool) -> TexData {
         }
     }
     // CPU decode path: decode every valid mip level to RGBA8.
+    // On iOS (4 GB RAM, no GPU BC decompression), cap level textures at 256px max dimension
+    // by starting from the first mip <= 256px (4-16x less RAM & Metal VRAM).
+    let start_level = if cfg!(target_os = "ios") && t.mips.len() > 1 {
+        t.mips
+            .iter()
+            .position(|m| m.width > 0 && m.height > 0 && m.width.max(m.height) <= 256)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let Some(base) = t.mips.get(start_level) else {
+        return placeholder(&t.name);
+    };
+    let (w, h) = (base.width, base.height);
     let mut mips = Vec::new();
     let (mut ew, mut eh) = (w, h);
-    for level in 0..t.mips.len() {
+    for level in start_level..t.mips.len() {
         let m = &t.mips[level];
         if m.width != ew || m.height != eh {
             break;
         }
         match t.decode_rgba(level) {
-            Ok((_, _, px)) => mips.push(px),
-            Err(_) => break,
+            Ok((_, _, px)) if px.len() == (ew as usize) * (eh as usize) * 4 => mips.push(px),
+            _ => break,
         }
         if ew == 1 && eh == 1 {
             break;

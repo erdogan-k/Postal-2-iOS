@@ -127,6 +127,11 @@ impl SoundCache {
     pub fn insert_music(&mut self, path: PathBuf, data: Option<Arc<SoundData>>) {
         self.music.entry(path).or_insert(data);
     }
+
+    /// Drops cached decoded music PCM tracks to reclaim RAM between levels on mobile.
+    pub fn clear_music(&mut self) {
+        self.music.clear();
+    }
 }
 
 /// The file [`SoundCache::music`] would decode for `song`.

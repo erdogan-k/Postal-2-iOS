@@ -299,7 +299,7 @@ pub fn spawn_scene_with(
             eprintln!("spawn: {what} at {:.3} s", t0.elapsed().as_secs_f32());
         }
     };
-    let tex_handles: Vec<Handle<Image>> = data.textures.iter().map(|t| images.add(make_image(t))).collect();
+    let tex_handles: Vec<Handle<Image>> = data.textures.drain(..).map(|t| images.add(make_image(&t))).collect();
     lap("textures");
     let mat_handles: Vec<Handle<StandardMaterial>> = data
         .materials
@@ -359,9 +359,8 @@ pub fn spawn_scene_with(
     }
     let lightmap_handles: Vec<Handle<Image>> = if baked {
         data.lightmaps
-            .iter()
-            .map(|l| {
-                let mut l2 = scene::LightmapData { width: l.width, height: l.height, rgba: l.rgba.clone() };
+            .drain(..)
+            .map(|mut l2| {
                 // The editor bakes the zone ambient into the lightmaps already: adding it again
                 // made indoor maps ~20% too bright (police: ceiling 162 vs 133 in the original).
                 let add = if std::env::var_os("P2VIEW_LM_AMBIENT").is_some() { ambient } else { [0.0; 3] };
@@ -380,6 +379,7 @@ pub fn spawn_scene_with(
             })
             .collect()
     } else {
+        data.lightmaps.clear();
         vec![]
     };
     lap("lightmaps");

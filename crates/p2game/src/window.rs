@@ -279,11 +279,11 @@ pub fn run(cfg: BootConfig, args: Args) {
         .add_systems(Startup, cluster_capacity)
         ;
     // GPU upload budget per frame (Bevy's render asset limiter); unset = no limit on desktop,
-    // capped at 8 MB/frame on iOS to avoid single-frame Metal staging buffer OOM spikes.
+    // capped at 24 MB/frame on iOS to upload levels quickly without a single-frame OOM spike.
     if let Some(mb) = std::env::var("P2GAME_UPLOAD_MB").ok().and_then(|s| s.parse::<f64>().ok()).filter(|&m| m > 0.0) {
         app.insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new((mb * 1048576.0) as usize));
     } else if cfg!(target_os = "ios") {
-        app.insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(8 * 1024 * 1024));
+        app.insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(24 * 1024 * 1024));
     }
     app
         .add_systems(
@@ -419,7 +419,19 @@ struct LevelSnapshot {
 
 /// Marks the entities spawned by the last level load (one frame later, once commands applied).
 // Resources are entities in Bevy 0.19: ones created by a level load (GlobalAmbientLight from spawn_lights) must not be tagged, or the next travel despawns them and Bevy panics.
-fn tag_level_entities(mut commands: Commands, mut snap: ResMut<LevelSnapshot>, all: Query<Entity, (Without<LevelEntity>, Without<bevy::ecs::resource::IsResource>)>) {
+fn tag_level_entities(
+    mut commands: Commands,
+    mut snap: ResMut<LevelSnapshot>,
+    all: Query<
+        Entity,
+        (
+            Without<LevelEntity>,
+            Without<bevy::ecs::resource::IsResource>,
+            Without<crate::touchctl::OverlayPart>,
+            Without<crate::perflog::FpsText>,
+        ),
+    >,
+) {
     let Some(before) = snap.before.take() else { return };
     for e in &all {
         if !before.contains(&e) {
@@ -438,12 +450,14 @@ struct LoadingScreen;
 fn travel(
     mut commands: Commands,
     mut sim: NonSendMut<Sim>,
+    mut rig_cache: ResMut<p2anim::rig::RigCache>,
     level: Query<Entity, With<LevelEntity>>,
     vm_rigs: Query<(Entity, &crate::rigs::VmRig)>,
     mut windows: Query<&mut Window>,
     mut pending: Local<Option<(String, String, u8)>>,
     loading: Query<Entity, With<LoadingScreen>>,
 ) {
+    let _ = &mut rig_cache;
     // A save load (in tick_script) already replaced the level: drop the old level's render
     // entities and actor rigs the same way a travel does.
     if sim.loaded_save {
@@ -485,6 +499,21 @@ fn travel(
     }
     let Some((_, _, waited)) = pending.as_mut() else { return };
     if *waited < 2 {
+        #[cfg(target_os = "ios")]
+        if *waited == 1 {
+            // Despawn the old level and clear caches ONE frame before sim.game.travel() so Bevy
+            // applies the despawns and releases old GPU/CPU assets before loading the next map.
+            drop_level_entities(&mut commands, &level, &vm_rigs);
+            sim.driven.clear();
+            sim.merge = None;
+            sim.rigs.clear();
+            rig_cache.clear();
+            if let Some(a) = p2game::audio::audio() {
+                a.cache.borrow_mut().clear_music();
+            }
+            sim.game.host.lib.trim_large_cache(1024 * 1024);
+            crate::perflog::report(&format!("travel: frame-1 unload{}", crate::perflog::mem_tag()));
+        }
         *waited += 1;
         return;
     }
@@ -506,13 +535,7 @@ fn travel(
     *TRAVEL_START.lock().unwrap_or_else(|p| p.into_inner()) = Some(t_travel);
     #[cfg(target_os = "ios")]
     {
-        // Free the previous level's render entities and cached raw asset packages BEFORE
-        // loading the next level so both levels don't sit in RAM simultaneously.
-        drop_level_entities(&mut commands, &level, &vm_rigs);
-        sim.driven.clear();
-        sim.merge = None;
-        sim.rigs.clear();
-        sim.game.host.lib.trim_large_cache(2 * 1024 * 1024);
+        sim.game.host.lib.trim_large_cache(1024 * 1024);
         crate::perflog::report(&format!("travel: pre-load trim{}", crate::perflog::mem_tag()));
     }
     if !sim.game.travel(&map, &opts) {

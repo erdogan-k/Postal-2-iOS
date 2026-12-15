@@ -317,16 +317,27 @@ impl FxLibrary {
 
 fn decode_texture(t: &Obj) -> Option<TexData> {
     let tex = read_texture(&t.pkg, t.export).ok()?;
-    let (w, h) = (tex.mips.first()?.width.max(1), tex.mips.first()?.height.max(1));
+    let start_level = if cfg!(target_os = "ios") && tex.mips.len() > 1 {
+        tex.mips
+            .iter()
+            .position(|m| m.width > 0 && m.height > 0 && m.width.max(m.height) <= 256)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let (w, h) = (tex.mips.get(start_level)?.width.max(1), tex.mips.get(start_level)?.height.max(1));
     let mut rgba = Vec::new();
     let mut levels = 0u32;
     let (mut ew, mut eh) = (w, h);
-    for level in 0..tex.mips.len() {
+    for level in start_level..tex.mips.len() {
         let m = &tex.mips[level];
         if m.width.max(1) != ew || m.height.max(1) != eh {
             break;
         }
         let Ok((_, _, px)) = tex.decode_rgba(level) else { break };
+        if px.len() != (ew as usize) * (eh as usize) * 4 {
+            break;
+        }
         rgba.extend_from_slice(&px);
         levels += 1;
         if ew == 1 && eh == 1 {

@@ -234,16 +234,27 @@ impl DynMeshTracker {
             let tex = read_texture(&t.pkg, t.export).ok()?;
             // Shader Opacity texture (window glass): its alpha replaces the diffuse's.
             let op = opacity.and_then(|o| read_texture(&o.pkg, o.export).ok()?.decode_rgba(0).ok());
-            let (w, h) = (tex.mips.first()?.width, tex.mips.first()?.height);
+            let start_level = if cfg!(target_os = "ios") && tex.mips.len() > 1 {
+                tex.mips
+                    .iter()
+                    .position(|m| m.width > 0 && m.height > 0 && m.width.max(m.height) <= 256)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let (w, h) = (tex.mips.get(start_level)?.width, tex.mips.get(start_level)?.height);
             let mut data = Vec::new();
             let mut levels = 0u32;
             let (mut ew, mut eh) = (w, h);
-            for level in 0..tex.mips.len() {
+            for level in start_level..tex.mips.len() {
                 let m = &tex.mips[level];
                 if m.width != ew || m.height != eh {
                     break;
                 }
                 let Ok((_, _, mut px)) = tex.decode_rgba(level) else { break };
+                if px.len() != (ew as usize) * (eh as usize) * 4 {
+                    break;
+                }
                 if let Some((sw, sh, src)) = &op {
                     upkg::texture::merge_alpha(&mut px, ew, eh, src, *sw, *sh);
                 }

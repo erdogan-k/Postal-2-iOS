@@ -248,6 +248,14 @@ pub struct SpawnOpts<'s> {
 }
 
 impl RigCache {
+    /// Clears all cached rigs, animations and textures (used on iOS level transitions to free RAM).
+    pub fn clear(&mut self) {
+        self.rigs.clear();
+        self.anims.clear();
+        self.textures.clear();
+        self.stats = RigStats::default();
+    }
+
     fn texture(&mut self, lib: &Library, images: &mut Assets<Image>, mat: &Obj) -> Option<Handle<Image>> {
         let key = mat.key();
         if let Some(h) = self.textures.get(&key) {
@@ -255,16 +263,27 @@ impl RigCache {
         }
         let h = lib.material_texture(mat).and_then(|mi| mi.texture).and_then(|t| {
             let tex = read_texture(&t.pkg, t.export).ok()?;
-            let (w, h) = (tex.mips.first()?.width, tex.mips.first()?.height);
+            let start_level = if cfg!(target_os = "ios") && tex.mips.len() > 1 {
+                tex.mips
+                    .iter()
+                    .position(|m| m.width > 0 && m.height > 0 && m.width.max(m.height) <= 256)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let (w, h) = (tex.mips.get(start_level)?.width, tex.mips.get(start_level)?.height);
             let mut data = Vec::new();
             let mut levels = 0u32;
             let (mut ew, mut eh) = (w, h);
-            for level in 0..tex.mips.len() {
+            for level in start_level..tex.mips.len() {
                 let m = &tex.mips[level];
                 if m.width != ew || m.height != eh {
                     break;
                 }
                 let Ok((_, _, px)) = tex.decode_rgba(level) else { break };
+                if px.len() != (ew as usize) * (eh as usize) * 4 {
+                    break;
+                }
                 data.extend_from_slice(&px);
                 levels += 1;
                 if ew == 1 && eh == 1 {
