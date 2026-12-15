@@ -20,10 +20,19 @@ pub fn make_image(t: &scene::TexData) -> Image {
         PixelFormat::Bc3 => TextureFormat::Bc3RgbaUnormSrgb,
         PixelFormat::Rgba8 => TextureFormat::Rgba8UnormSrgb,
     };
-    let size = Extent3d { width: t.width, height: t.height, depth_or_array_layers: 1 };
+    #[cfg(target_os = "ios")]
+    let (width, height, mips): (u32, u32, &[Vec<u8>]) = if t.width >= 256 && t.height >= 256 && t.mips.len() > 1 {
+        ((t.width / 2).max(1), (t.height / 2).max(1), &t.mips[1..])
+    } else {
+        (t.width, t.height, &t.mips[..])
+    };
+    #[cfg(not(target_os = "ios"))]
+    let (width, height, mips): (u32, u32, &[Vec<u8>]) = (t.width, t.height, &t.mips[..]);
+
+    let size = Extent3d { width, height, depth_or_array_layers: 1 };
     let mut img = Image::new_uninit(size, TextureDimension::D2, format, RenderAssetUsages::RENDER_WORLD);
-    img.data = Some(t.mips.concat());
-    img.texture_descriptor.mip_level_count = t.mips.len() as u32;
+    img.data = Some(mips.concat());
+    img.texture_descriptor.mip_level_count = mips.len() as u32;
     let mut sampler = ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,

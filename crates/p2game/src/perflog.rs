@@ -159,7 +159,8 @@ pub(crate) fn render_tune(mut commands: Commands, cams: Query<(Entity, &Camera),
     }
     for (e, cam) in &cams {
         commands.entity(e).insert(Msaa::Off);
-        if cam.order == 0 {
+        // On high-DPI Retina iOS screens, skip FXAA to save full-screen post-process VRAM.
+        if cfg!(target_os = "android") && cam.order == 0 {
             commands.entity(e).insert(bevy::anti_alias::fxaa::Fxaa::default());
         }
     }

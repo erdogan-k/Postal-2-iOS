@@ -210,7 +210,9 @@ pub fn run(cfg: BootConfig, args: Args) {
     // Script world first: if the map cannot boot there is nothing to show.
     let mut world = P2World::new(cfg).unwrap_or_else(|e| panic!("VM init failed: {e}"));
     let pkg = open_map(&world, &map).unwrap_or_else(|| panic!("map {map} not found"));
-    p2game::physics::prefetch(world.library(), pkg.clone());
+    if !cfg!(target_os = "ios") {
+        p2game::physics::prefetch(world.library(), pkg.clone());
+    }
     let level = world.load_level(pkg);
     println!("{map}: {} actors instantiated ({:.2} s since boot)", level.stats.actors, boot_secs());
     let mut game = Game::new(world, level, game_class.as_deref());

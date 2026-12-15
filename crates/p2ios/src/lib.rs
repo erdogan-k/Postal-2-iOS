@@ -171,7 +171,7 @@ fn run(root: PathBuf) {
     let system = upkg::ci::join(&root, "System");
 
     p2game::host::register_level_hook(p2game::physics::level_hook);
-    p2game::preload::install();
+    // Skip background destination/music preload on iOS to stay well under iOS Jetsam RAM limits.
     // Windowed play: default output device (iOS CoreAudio backend through cpal/rodio).
     p2game::audio::install_with_device(args.root.clone());
     p2game::cinema::install(args.root.clone());
