@@ -22,7 +22,7 @@ impl Plugin for CursorPlugin {
 fn quit_on_request(mut exit: MessageWriter<AppExit>, mut sent: Local<bool>, mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>) {
     if !*sent && p2game::host::quit_requested() {
         *sent = true;
-        println!("quit: exit requested by script, closing");
+        crate::perflog::report("quit: exit requested by script, closing");
         if let Ok(mut cur) = windows.single_mut() {
             cur.grab_mode = CursorGrabMode::None;
             cur.visible = true;

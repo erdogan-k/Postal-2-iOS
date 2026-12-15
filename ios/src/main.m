@@ -1,5 +1,60 @@
 #import <UIKit/UIKit.h>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <string.h>
+#include <unistd.h>
 #import "p2ios.h"
+
+static char g_crash_log_path[1024] = {0};
+
+static void p2_signal_handler(int sig) {
+    if (g_crash_log_path[0] != '\0') {
+        int fd = open(g_crash_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            const char *hdr = "\n=== IOS SIGNAL CRASH ===\n";
+            write(fd, hdr, strlen(hdr));
+            char buf[64];
+            int n = snprintf(buf, sizeof(buf), "signal=%d\n", sig);
+            if (n > 0) write(fd, buf, (size_t)n);
+            void *frames[64];
+            int count = backtrace(frames, 64);
+            backtrace_symbols_fd(frames, count, fd);
+            const char *ftr = "=== END SIGNAL CRASH ===\n";
+            write(fd, ftr, strlen(ftr));
+            close(fd);
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void p2_exception_handler(NSException *ex) {
+    if (g_crash_log_path[0] != '\0') {
+        NSString *msg = [NSString stringWithFormat:@"\n=== IOS NSEXCEPTION ===\n%@: %@\n%@\n=== END NSEXCEPTION ===\n",
+                         ex.name, ex.reason, ex.callStackSymbols];
+        int fd = open(g_crash_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            const char *utf8 = msg.UTF8String;
+            if (utf8) write(fd, utf8, strlen(utf8));
+            close(fd);
+        }
+    }
+}
+
+static void p2_install_crash_handlers(void) {
+    NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *docs = paths.firstObject;
+    if (docs) {
+        NSString *logPath = [docs stringByAppendingPathComponent:@"game_log.txt"];
+        strncpy(g_crash_log_path, logPath.UTF8String, sizeof(g_crash_log_path) - 1);
+    }
+    NSSetUncaughtExceptionHandler(&p2_exception_handler);
+    int sigs[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP };
+    for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
+        signal(sigs[i], p2_signal_handler);
+    }
+}
 
 static BOOL p2_is_valid_game_dir(NSString *dir) {
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -126,6 +181,7 @@ static BOOL p2_has_game_data(void) {
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        p2_install_crash_handlers();
         p2_ensure_placeholder_folder();
         if (p2_has_game_data()) {
             postal2_ios_main();
