@@ -122,6 +122,11 @@ pub fn default_user_dir() -> Option<PathBuf> {
     if let Ok(x) = std::env::var("XDG_DATA_HOME") {
         return Some(PathBuf::from(x).join("postal2rust"));
     }
+    #[cfg(target_os = "ios")]
+    {
+        return std::env::var("HOME").ok().map(|h| PathBuf::from(h).join("Library/Application Support/postal2rust"));
+    }
+    #[cfg(not(target_os = "ios"))]
     std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".local/share/postal2rust"))
 }
 
