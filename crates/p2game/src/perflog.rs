@@ -33,6 +33,24 @@ pub(crate) struct PerfState {
 #[derive(Component)]
 pub(crate) struct FpsText;
 
+#[cfg(target_os = "ios")]
+unsafe extern "C" {
+    fn p2_ios_memory_mb(used_mb: *mut u64, avail_mb: *mut u64);
+}
+
+pub(crate) fn mem_tag() -> String {
+    #[cfg(target_os = "ios")]
+    {
+        let (mut used, mut avail) = (0u64, 0u64);
+        unsafe { p2_ios_memory_mb(&mut used, &mut avail); }
+        format!(" mem={used}MB avail={avail}MB")
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        String::new()
+    }
+}
+
 fn open_log(st: &mut PerfState) {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     if let Some(path) = log_path() {
@@ -40,7 +58,8 @@ fn open_log(st: &mut PerfState) {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(f, "--- sesión {} ---", unix_secs());
+            let _ = writeln!(f, "--- sesión {}{} ---", unix_secs(), mem_tag());
+            let _ = f.flush();
             st.file = Some(f);
         }
     }
@@ -102,13 +121,15 @@ pub(crate) fn perf_system(
         let mesh_total = meshes.iter().count();
         let mesh_vis = meshes.iter().filter(|v| !matches!(v, Visibility::Hidden)).count();
         let line = format!(
-            "{} fps={fps:.1} media_ms={avg:.2} peor_ms={worst:.1} frames={} overlay={visible}/{total} mallas={mesh_vis}/{mesh_total} menu={}\n",
+            "{} fps={fps:.1} media_ms={avg:.2} peor_ms={worst:.1} frames={} overlay={visible}/{total} mallas={mesh_vis}/{mesh_total} menu={}{}\n",
             unix_secs(),
             st.frames,
-            touch.menu
+            touch.menu,
+            mem_tag()
         );
         if let Some(f) = st.file.as_mut() {
             let _ = f.write_all(line.as_bytes());
+            let _ = f.flush();
         }
         st.acc_ms = 0.0;
         st.frames = 0;

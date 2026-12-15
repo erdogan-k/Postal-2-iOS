@@ -1,12 +1,36 @@
 #import <UIKit/UIKit.h>
 #include <execinfo.h>
 #include <fcntl.h>
+#include <mach/mach.h>
+#include <os/proc.h>
 #include <signal.h>
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 #import "p2ios.h"
 
 static char g_crash_log_path[1024] = {0};
+
+void p2_ios_memory_mb(uint64_t *used_mb, uint64_t *avail_mb) {
+    uint64_t used = 0;
+    task_vm_info_data_t vm_info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm_info, &count) == KERN_SUCCESS) {
+        used = vm_info.phys_footprint / (1024ULL * 1024ULL);
+    }
+    uint64_t avail = (uint64_t)os_proc_available_memory() / (1024ULL * 1024ULL);
+    if (used_mb) *used_mb = used;
+    if (avail_mb) *avail_mb = avail;
+}
+
+static void p2_append_line(const char *line) {
+    if (g_crash_log_path[0] == '\0' || !line) return;
+    int fd = open(g_crash_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        write(fd, line, strlen(line));
+        close(fd);
+    }
+}
 
 static void p2_signal_handler(int sig) {
     if (g_crash_log_path[0] != '\0') {
@@ -54,6 +78,24 @@ static void p2_install_crash_handlers(void) {
     for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
         signal(sigs[i], p2_signal_handler);
     }
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
+                                                      object:nil
+                                                       queue:nil
+                                                  usingBlock:^(NSNotification * _Nonnull note) {
+        (void)note;
+        uint64_t used = 0, avail = 0;
+        p2_ios_memory_mb(&used, &avail);
+        char buf[128];
+        snprintf(buf, sizeof(buf), "=== IOS MEMORY WARNING: used=%lluMB avail=%lluMB ===\n",
+                 (unsigned long long)used, (unsigned long long)avail);
+        p2_append_line(buf);
+    }];
+    uint64_t used = 0, avail = 0;
+    p2_ios_memory_mb(&used, &avail);
+    char buf[128];
+    snprintf(buf, sizeof(buf), "=== IOS LAUNCH: used=%lluMB avail=%lluMB ===\n",
+             (unsigned long long)used, (unsigned long long)avail);
+    p2_append_line(buf);
 }
 
 static BOOL p2_is_valid_game_dir(NSString *dir) {

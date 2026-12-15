@@ -278,9 +278,12 @@ pub fn run(cfg: BootConfig, args: Args) {
         .insert_non_send(sim)
         .add_systems(Startup, cluster_capacity)
         ;
-    // GPU upload budget per frame (Bevy's render asset limiter); unset = no limit.
+    // GPU upload budget per frame (Bevy's render asset limiter); unset = no limit on desktop,
+    // capped at 8 MB/frame on iOS to avoid single-frame Metal staging buffer OOM spikes.
     if let Some(mb) = std::env::var("P2GAME_UPLOAD_MB").ok().and_then(|s| s.parse::<f64>().ok()).filter(|&m| m > 0.0) {
         app.insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new((mb * 1048576.0) as usize));
+    } else if cfg!(target_os = "ios") {
+        app.insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(8 * 1024 * 1024));
     }
     app
         .add_systems(
