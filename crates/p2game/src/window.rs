@@ -504,6 +504,17 @@ fn travel(
     }
     let t_travel = std::time::Instant::now();
     *TRAVEL_START.lock().unwrap_or_else(|p| p.into_inner()) = Some(t_travel);
+    #[cfg(target_os = "ios")]
+    {
+        // Free the previous level's render entities and cached raw asset packages BEFORE
+        // loading the next level so both levels don't sit in RAM simultaneously.
+        drop_level_entities(&mut commands, &level, &vm_rigs);
+        sim.driven.clear();
+        sim.merge = None;
+        sim.rigs.clear();
+        sim.game.host.lib.trim_large_cache(2 * 1024 * 1024);
+        crate::perflog::report(&format!("travel: pre-load trim{}", crate::perflog::mem_tag()));
+    }
     if !sim.game.travel(&map, &opts) {
         crate::perflog::report(&format!("travel to {map} failed: map not found"));
         return;
@@ -692,6 +703,11 @@ fn load_scene(
         Transform::from_translation(pos + Vec3::Y * 1.2).with_rotation(cam_rot(yaw, 0.0)),
         FlyCam { yaw, pitch: 0.0 },
     ));
+    #[cfg(target_os = "ios")]
+    {
+        lib.trim_large_cache(2 * 1024 * 1024);
+        crate::perflog::report(&format!("load_scene: trimmed cache{}", crate::perflog::mem_tag()));
+    }
 }
 
 fn tick_script(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, ui: Res<crate::ui::UiInput>, mut sim: NonSendMut<Sim>) {

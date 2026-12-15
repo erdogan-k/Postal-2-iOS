@@ -101,6 +101,19 @@ impl Library {
         self.cache.lock().unwrap().insert(pkg.name.clone(), Some(pkg));
     }
 
+    /// Evicts large cached packages (> `max_bytes`), keeping `.u` script packages, so raw
+    /// asset package bytes don't accumulate in RAM across level loads on mobile devices.
+    pub fn trim_large_cache(&self, max_bytes: usize) {
+        let mut cache = self.cache.lock().unwrap();
+        cache.retain(|_, v| match v {
+            Some(pkg) => {
+                let is_script = pkg.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("u"));
+                is_script || pkg.data.len() <= max_bytes
+            }
+            None => true,
+        });
+    }
+
     /// Resolves a reference made from `pkg` to the package/export that defines it.
     pub fn resolve(&self, pkg: &Arc<Package>, r: ObjRef) -> Option<Obj> {
         match r {
