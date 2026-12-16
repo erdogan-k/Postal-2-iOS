@@ -283,7 +283,7 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
                 ..default()
             };
             match &layer.alpha {
-                Some(a) if layer.order > 0 => {
+                Some(a) if layer.order > 0 && !cfg!(target_os = "ios") => {
                     let img = world.resource_mut::<Assets<Image>>().add(alpha_image(a));
                     let mat = world.resource_mut::<Assets<SplatMaterial>>().add(SplatMaterial { base, extension: TerrainSplat { alpha: img } });
                     let mut e = world.spawn((

@@ -499,11 +499,12 @@ fn travel(
         *pending = Some((map, opts, if is_level { 0 } else { 2 }));
     }
     let Some((_, _, waited)) = pending.as_mut() else { return };
-    if *waited < 2 {
+    let wait_frames = if cfg!(target_os = "ios") { 4 } else { 2 };
+    if *waited < wait_frames {
         #[cfg(target_os = "ios")]
         if *waited == 1 {
-            // Despawn the old level and clear caches ONE frame before sim.game.travel() so Bevy
-            // applies the despawns and releases old GPU/CPU assets before loading the next map.
+            // Despawn the old level and clear caches 3 frames before sim.game.travel() so Bevy
+            // and Metal actually release old GPU/CPU assets before loading the next map.
             drop_level_entities(&mut commands, &level, &vm_rigs);
             for e in &world_meshes {
                 if let Ok(mut ec) = commands.get_entity(e) {

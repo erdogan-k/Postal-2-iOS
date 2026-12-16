@@ -1645,7 +1645,13 @@ fn build_terrain(b: &mut Builder, map: &Arc<Package>, t: &upkg::terrain::Terrain
                     md.uvs.push(uv_of(world[vi]));
                     md.uvs_b.push(alpha_uv(vi));
                     if let Some(l) = lit {
-                        md.colors.push(l[vi]);
+                        let mut c = l[vi];
+                        if cfg!(target_os = "ios") && li > 0 {
+                            c[3] = weights[vi];
+                        }
+                        md.colors.push(c);
+                    } else if cfg!(target_os = "ios") && li > 0 {
+                        md.colors.push([1.0, 1.0, 1.0, weights[vi]]);
                     }
                 }
                 md.indices.push(remap[vi]);
@@ -1659,8 +1665,8 @@ fn build_terrain(b: &mut Builder, map: &Arc<Package>, t: &upkg::terrain::Terrain
             md.normals.push([0.0, 1.0, 0.0]);
             md.uvs.push([0.0, 0.0]);
             md.uvs_b.push([0.0, 0.0]);
-            if lit.is_some() {
-                md.colors.push([0.0, 0.0, 0.0, 1.0]);
+            if lit.is_some() || (cfg!(target_os = "ios") && li > 0) {
+                md.colors.push([0.0, 0.0, 0.0, 0.0]);
             }
         }
         out.push(TerrainLayerMesh { mesh: md, texture, order: li as u32, alpha });
