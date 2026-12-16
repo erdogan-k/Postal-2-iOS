@@ -81,7 +81,7 @@ pub(crate) fn install(app: &mut App, sim: &mut Sim, game_root: &std::path::Path)
 
 /// Diagnóstico (no cambia el juego): en menú, cada 120 frames activa el perfilador del VM y, al
 /// cerrar la ventana, escribe en game_log.txt los eventos y natives de script más caros.
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
 fn script_menu_diag(vm: &mut uscript::vm::Vm, frames: u32) {
     let f = frames % 120;
     if f == 0 {
@@ -100,7 +100,8 @@ fn script_menu_diag(vm: &mut uscript::vm::Vm, frames: u32) {
     }
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "android"))]
+#[allow(dead_code)]
 fn script_menu_diag(_vm: &mut uscript::vm::Vm, _frames: u32) {}
 
 #[allow(clippy::too_many_arguments)]
@@ -214,8 +215,15 @@ pub(crate) fn ui_frame(
     }
     capture.captured = out.captured;
     capture.game_look = out.game_look;
+    // Only run script_menu_diag on Android; on iOS leaving vm.profile=true across menu exit
+    // burned 30-47 ms/frame in ui_frame during gameplay.
+    #[cfg(target_os = "android")]
     if out.menu_up {
         script_menu_diag(&mut sim.game.world.vm, ui.front.frames);
+    }
+    #[cfg(target_os = "ios")]
+    {
+        sim.game.world.vm.profile = false;
     }
     capture.player_view = out.player_view;
     if let Some(p) = out.mouse_warp {

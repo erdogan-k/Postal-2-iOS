@@ -259,6 +259,16 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
         // Terrain: layer 0 opaque, later layers splat with their alpha map.
         let skip_layers: Vec<u32> = std::env::var("P2VIEW_SKIP_LAYERS").map(|v| v.split(',').filter_map(|s| s.parse().ok()).collect()).unwrap_or_default();
         for layer in data.terrain.iter().filter(|l| !skip_layers.contains(&l.order)) {
+            if cfg!(target_os = "ios") {
+                eprintln!(
+                    "terrain layer order={} tex={:?} alpha={} tris={} colors={}",
+                    layer.order,
+                    layer.texture,
+                    layer.alpha.is_some(),
+                    layer.mesh.indices.len() / 3,
+                    layer.mesh.colors.len()
+                );
+            }
             let mesh = world.resource_mut::<Assets<Mesh>>().add(build_mesh(&layer.mesh));
             let base = StandardMaterial {
                 base_color: if layer.texture.is_some() { Color::WHITE } else { Color::srgb(0.45, 0.5, 0.35) },
@@ -276,14 +286,25 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
                 Some(a) if layer.order > 0 => {
                     let img = world.resource_mut::<Assets<Image>>().add(alpha_image(a));
                     let mat = world.resource_mut::<Assets<SplatMaterial>>().add(SplatMaterial { base, extension: TerrainSplat { alpha: img } });
-                    let mut e = world.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster));
+                    let mut e = world.spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(mat),
+                        Transform::IDENTITY,
+                        NotShadowCaster,
+                        bevy::camera::visibility::NoFrustumCulling,
+                    ));
                     if layer.mesh.zone != 0 {
                         e.insert(crate::zones::ZoneTag(layer.mesh.zone));
                     }
                 }
                 _ => {
                     let mat = world.resource_mut::<Assets<StandardMaterial>>().add(base);
-                    let mut e = world.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::IDENTITY));
+                    let mut e = world.spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(mat),
+                        Transform::IDENTITY,
+                        bevy::camera::visibility::NoFrustumCulling,
+                    ));
                     if layer.mesh.zone != 0 {
                         e.insert(crate::zones::ZoneTag(layer.mesh.zone));
                     }

@@ -90,11 +90,12 @@ pub(crate) fn perf_system(
         commands.spawn((
             FpsText,
             Text::new("-- fps"),
-            TextColor(Color::WHITE),
+            TextFont { font_size: 13.0, ..default() },
+            TextColor(Color::srgba(1.0, 1.0, 1.0, 0.72)),
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Percent(40.0),
-                top: Val::Px(4.0),
+                left: Val::Px(12.0),
+                top: Val::Px(6.0),
                 ..default()
             },
             GlobalZIndex(1001),

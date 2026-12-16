@@ -362,14 +362,36 @@ fn spawn_part(
     };
     match icon {
         Some(path) => {
-            commands.spawn((part, GlobalZIndex(1000), node, ImageNode::new(assets.load(path)), Visibility::Hidden));
+            commands.spawn((
+                part,
+                GlobalZIndex(1000),
+                node,
+                ImageNode::new(assets.load(path)),
+                BackgroundColor(Color::NONE),
+                Visibility::Hidden,
+            ));
         }
         None => {
-            let dot = Node { border_radius: BorderRadius::MAX, ..node };
+            let pill = Node {
+                border_radius: BorderRadius::all(Val::Px(12.0)),
+                border: UiRect::all(Val::Px(1.5)),
+                ..node
+            };
             commands
-                .spawn((part, GlobalZIndex(1000), dot, BackgroundColor(Color::NONE), Visibility::Hidden))
+                .spawn((
+                    part,
+                    GlobalZIndex(1000),
+                    pill,
+                    BackgroundColor(Color::srgba(0.08, 0.08, 0.12, 0.60)),
+                    BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.35)),
+                    Visibility::Hidden,
+                ))
                 .with_children(|p| {
-                    p.spawn((Text::new(text), TextColor(Color::WHITE)));
+                    p.spawn((
+                        Text::new(text),
+                        TextFont { font_size: 13.0, ..default() },
+                        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
+                    ));
                 });
         }
     }
@@ -430,10 +452,14 @@ pub(crate) fn overlay_system(
         let show = visible && !ctl.menu;
         *vis = if show { Visibility::Visible } else { Visibility::Hidden };
         if let Some(mut img) = image {
-            img.color = Color::srgba(1.0, 1.0, 1.0, opacity);
-        }
-        if let Some(mut bg) = bg {
-            bg.0 = tint.with_alpha(opacity);
+            img.color = Color::srgba(1.0, 1.0, 1.0, (opacity * 0.85).clamp(0.2, 0.9));
+            if let Some(mut bg) = bg {
+                // Never paint a solid square behind transparent PNG icons/joystick.
+                bg.0 = Color::NONE;
+            }
+        } else if let Some(mut bg) = bg {
+            let _ = tint;
+            bg.0 = Color::srgba(0.08, 0.08, 0.12, (opacity * 0.65).clamp(0.25, 0.75));
         }
     }
 }
