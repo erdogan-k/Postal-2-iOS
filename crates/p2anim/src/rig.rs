@@ -266,7 +266,7 @@ impl RigCache {
             let start_level = if cfg!(target_os = "ios") && tex.mips.len() > 1 {
                 tex.mips
                     .iter()
-                    .position(|m| m.width > 0 && m.height > 0 && m.width.max(m.height) <= 256)
+                    .position(|m| m.width > 0 && m.height > 0 && m.width.max(m.height) <= 128)
                     .unwrap_or(0)
             } else {
                 0

@@ -8,7 +8,7 @@ use crate::props::{Value, begin_object};
 use crate::{Error, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 /// Content directories searched under the game root, in priority order.
 pub const CONTENT_DIRS: &[&str] = &["Textures", "StaticMeshes", "Animations", "Sounds", "System", "Maps"];
@@ -46,6 +46,9 @@ pub struct Library {
     pub root: PathBuf,
     files: HashMap<String, PathBuf>,
     cache: Mutex<HashMap<String, Option<Arc<Package>>>>,
+    /// Weak cache for large non-`.u` asset packages on iOS: deduplicates concurrent loads
+    /// without pinning hundreds of MB of raw `.utx`/`.usx`/`.ukx` bytes in RAM.
+    weak_cache: Mutex<HashMap<String, Weak<Package>>>,
 }
 
 impl Library {
@@ -68,7 +71,7 @@ impl Library {
         if files.is_empty() {
             return Err(Error::Unsupported(format!("no Unreal packages found under {}", root.display())));
         }
-        Ok(Self { root, files, cache: Mutex::new(HashMap::new()) })
+        Ok(Self { root, files, cache: Mutex::new(HashMap::new()), weak_cache: Mutex::new(HashMap::new()) })
     }
 
     pub fn package_count(&self) -> usize {
@@ -91,41 +94,30 @@ impl Library {
         if let Some(p) = self.cache.lock().unwrap().get(&key) {
             return p.clone();
         }
+        #[cfg(target_os = "ios")]
+        if let Some(p) = self.weak_cache.lock().unwrap().get(&key).and_then(Weak::upgrade) {
+            return Some(p);
+        }
         let loaded = self.files.get(&key).and_then(|path| Package::open(path).ok()).map(Arc::new);
-        let mut cache = self.cache.lock().unwrap();
         #[cfg(target_os = "ios")]
         {
-            // Keep non-.u raw asset package cache under 48 MB on iOS so loading large maps
-            // (suburbs-3 / intro.fuk) never spikes RAM by +600 MB with raw .utx/.usx/.ukx bytes.
-            const MAX_ASSET_CACHE: usize = 48 * 1024 * 1024;
-            let is_asset = |p: &Package| !p.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("u"));
-            let mut total: usize = cache
-                .values()
-                .filter_map(|v| v.as_ref())
-                .filter(|p| is_asset(p))
-                .map(|p| p.data.len())
-                .sum();
-            let incoming = loaded.as_ref().filter(|p| is_asset(p)).map_or(0, |p| p.data.len());
-            if total + incoming > MAX_ASSET_CACHE {
-                let mut victims: Vec<(String, usize)> = cache
-                    .iter()
-                    .filter_map(|(k, v)| {
-                        let p = v.as_ref()?;
-                        is_asset(p).then(|| (k.clone(), p.data.len()))
-                    })
-                    .collect();
-                victims.sort_by(|a, b| b.1.cmp(&a.1));
-                for (k, sz) in victims {
-                    if total + incoming <= MAX_ASSET_CACHE {
-                        break;
-                    }
-                    cache.remove(&k);
-                    total = total.saturating_sub(sz);
+            if let Some(pkg) = &loaded {
+                let is_script = pkg.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("u"));
+                if is_script || pkg.data.len() <= 1024 * 1024 {
+                    self.cache.lock().unwrap().insert(key, Some(pkg.clone()));
+                } else {
+                    self.weak_cache.lock().unwrap().insert(key, Arc::downgrade(pkg));
                 }
+            } else {
+                self.cache.lock().unwrap().insert(key, None);
             }
+            return loaded;
         }
-        cache.insert(key, loaded.clone());
-        loaded
+        #[cfg(not(target_os = "ios"))]
+        {
+            self.cache.lock().unwrap().insert(key, loaded.clone());
+            loaded
+        }
     }
 
     /// Registers an already opened package (e.g. the current map) so references back into it resolve.

@@ -295,7 +295,7 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
         }
         // Decorations: shared mesh/material handles batch into instanced draws.
         // (P2VIEW_NO_DECO / P2VIEW_NO_SKY env vars disable these for profiling.)
-        for d in data.deco.iter().filter(|_| std::env::var_os("P2VIEW_NO_DECO").is_none()) {
+        for d in data.deco.iter().filter(|_| !cfg!(target_os = "ios") && std::env::var_os("P2VIEW_NO_DECO").is_none()) {
             world.spawn((
                 Mesh3d(meshes[d.mesh as usize].clone()),
                 MeshMaterial3d(materials[d.material as usize].clone()),

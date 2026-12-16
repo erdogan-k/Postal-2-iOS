@@ -631,10 +631,16 @@ fn load_scene(
         sim.dynmesh.set_lighting(crate::dynmesh::ActorLighting::new(&map, &level_actors));
         sim.dynmesh.start_bake_ahead(&lib, &sim.game.world.vm, &map, &level_actors, sim.game.player_controller);
     }
+    #[cfg(target_os = "ios")]
+    crate::perflog::report(&format!("load_scene: pre-build{}", crate::perflog::mem_tag()));
     let mut data = scene::build_scene(&lib, &map, &scene::Options { gpu_bc, projectors: false }).unwrap_or_else(|e| panic!("scene: {e}"));
+    #[cfg(target_os = "ios")]
+    crate::perflog::report(&format!("load_scene: post-build tex={} lm={}{}", data.textures.len(), data.lightmaps.len(), crate::perflog::mem_tag()));
     let t_build = t0.elapsed().as_secs_f32();
     let merge = std::env::var_os("P2GAME_NO_MERGE").is_none();
     let mut spawned = spawn::spawn_scene_with(&mut commands, &mut data, spawn::SpawnOptions { unlit: args.unlit, baked: true, merge }, &mut images, &mut meshes, &mut materials);
+    #[cfg(target_os = "ios")]
+    crate::perflog::report(&format!("load_scene: post-spawn{}", crate::perflog::mem_tag()));
     println!("load: scene built in {t_build:.2} s, spawned in {:.2} s ({:.2} s since boot)", t0.elapsed().as_secs_f32() - t_build, boot_secs());
 
     // Link render entities to VM actors by map export index. spawn_scene_with spawns one entity per
