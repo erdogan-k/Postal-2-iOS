@@ -389,7 +389,7 @@ fn spawn_part(
                 .with_children(|p| {
                     p.spawn((
                         Text::new(text),
-                        TextFont { font_size: 13.0, ..default() },
+                        TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() },
                         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
                     ));
                 });

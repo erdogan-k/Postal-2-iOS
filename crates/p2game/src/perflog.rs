@@ -90,7 +90,7 @@ pub(crate) fn perf_system(
         commands.spawn((
             FpsText,
             Text::new("-- fps"),
-            TextFont { font_size: 13.0, ..default() },
+            TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() },
             TextColor(Color::srgba(1.0, 1.0, 1.0, 0.72)),
             Node {
                 position_type: PositionType::Absolute,
