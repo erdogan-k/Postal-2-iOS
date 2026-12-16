@@ -75,6 +75,8 @@ static void p2_install_crash_handlers(void) {
         NSString *stderrPath = [docs stringByAppendingPathComponent:@"stderr_log.txt"];
         freopen(stderrPath.UTF8String, "w", stderr);
         setvbuf(stderr, NULL, _IOLBF, 0);
+        dup2(fileno(stderr), STDOUT_FILENO);
+        setvbuf(stdout, NULL, _IOLBF, 0);
     }
     NSSetUncaughtExceptionHandler(&p2_exception_handler);
     int sigs[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP };

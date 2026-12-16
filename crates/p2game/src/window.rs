@@ -629,7 +629,9 @@ fn load_scene(
     {
         let sim = &mut *sim;
         sim.dynmesh.set_lighting(crate::dynmesh::ActorLighting::new(&map, &level_actors));
-        sim.dynmesh.start_bake_ahead(&lib, &sim.game.world.vm, &map, &level_actors, sim.game.player_controller);
+        if !cfg!(target_os = "ios") {
+            sim.dynmesh.start_bake_ahead(&lib, &sim.game.world.vm, &map, &level_actors, sim.game.player_controller);
+        }
     }
     #[cfg(target_os = "ios")]
     crate::perflog::report(&format!("load_scene: pre-build{}", crate::perflog::mem_tag()));
@@ -638,7 +640,10 @@ fn load_scene(
     crate::perflog::report(&format!("load_scene: post-build tex={} lm={}{}", data.textures.len(), data.lightmaps.len(), crate::perflog::mem_tag()));
     let t_build = t0.elapsed().as_secs_f32();
     let merge = std::env::var_os("P2GAME_NO_MERGE").is_none();
-    let mut spawned = spawn::spawn_scene_with(&mut commands, &mut data, spawn::SpawnOptions { unlit: args.unlit, baked: true, merge }, &mut images, &mut meshes, &mut materials);
+    // On iOS, use StandardMaterial (baked: false): avoids 3,500+ duplicate per-instance vertex-lit
+    // mesh buffers on suburbs-3 and avoids BakedMaterial's bindless shader import on Metal.
+    let baked = !cfg!(target_os = "ios");
+    let mut spawned = spawn::spawn_scene_with(&mut commands, &mut data, spawn::SpawnOptions { unlit: args.unlit, baked, merge }, &mut images, &mut meshes, &mut materials);
     #[cfg(target_os = "ios")]
     crate::perflog::report(&format!("load_scene: post-spawn{}", crate::perflog::mem_tag()));
     println!("load: scene built in {t_build:.2} s, spawned in {:.2} s ({:.2} s since boot)", t0.elapsed().as_secs_f32() - t_build, boot_secs());
