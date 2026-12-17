@@ -66,16 +66,20 @@ fn fog_far_plane(mut cams: Query<(&DistanceFog, &mut Projection, &mut Camera), (
     }
     for (fog, mut proj, mut cam) in &mut cams {
         let FogFalloff::Linear { end, .. } = &fog.falloff else { continue };
-        let Projection::Perspective(ref mut p) = *proj else { continue };
+        let (p_far, clip_mat) = match proj.as_ref() {
+            Projection::Perspective(p) => (p.far, (*end > p.near * 2.0).then(|| far_clip_matrix(p, *end))),
+            _ => continue,
+        };
         if cfg!(target_os = "ios") {
             let want_far = (*end).clamp(120.0, 500.0);
-            if (p.far - want_far).abs() > 1.0 {
-                p.far = want_far;
+            if (p_far - want_far).abs() > 1.0 {
+                if let Projection::Perspective(ref mut p) = *proj {
+                    p.far = want_far;
+                }
             }
         }
-        if *end > p.near * 2.0 {
-            let m = far_clip_matrix(p, *end);
-            if cam.computed.clip_from_view != m {
+        if let Some(m) = clip_mat {
+            if cam.as_ref().computed.clip_from_view != m {
                 cam.computed.clip_from_view = m;
             }
         }

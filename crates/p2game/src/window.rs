@@ -288,12 +288,14 @@ pub fn run(cfg: BootConfig, args: Args) {
         .insert_non_send(sim)
         .add_systems(Startup, cluster_capacity)
         ;
-    // GPU upload budget per frame (Bevy's render asset limiter); unset = no limit on desktop,
-    // capped at 24 MB/frame on iOS to upload levels quickly without a single-frame OOM spike.
+    // GPU upload budget per frame (Bevy's render asset limiter).
+    // Leave unset (unlimited) on both desktop and iOS: in Bevy 0.19.1, `specialize_material_meshes`
+    // silently skips visible entities whose `RenderMesh` was deferred to `PrepareNextFrameAssets`
+    // without enqueueing them in `view_pending_mesh_material_queues`, leaving throttled terrain
+    // chunks permanently invisible until they exit and re-enter the camera frustum. With 128px
+    // iOS textures and mmap, total level uploads are ~40 MB and complete safely on frame 1.
     if let Some(mb) = std::env::var("P2GAME_UPLOAD_MB").ok().and_then(|s| s.parse::<f64>().ok()).filter(|&m| m > 0.0) {
         app.insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new((mb * 1048576.0) as usize));
-    } else if cfg!(target_os = "ios") {
-        app.insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(24 * 1024 * 1024));
     }
     app
         .add_systems(

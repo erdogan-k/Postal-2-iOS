@@ -1634,6 +1634,21 @@ fn build_terrain(b: &mut Builder, map: &Arc<Package>, t: &upkg::terrain::Terrain
                     // Cut vertices only serve to keep their triangle (zero-weight culling below);
                     // the splat itself samples the alpha map per pixel.
                     if i >= grid_n {
+                        if cfg!(target_os = "ios") && *aw > 0 && *ah > 0 {
+                            let fx = (grid_xy[i][0] * (*aw as f32) / (w as f32)).clamp(0.0, (*aw - 1) as f32);
+                            let fy = (grid_xy[i][1] * (*ah as f32) / (h as f32)).clamp(0.0, (*ah - 1) as f32);
+                            let x0 = fx.floor() as usize;
+                            let y0 = fy.floor() as usize;
+                            let x1 = (x0 + 1).min(*aw as usize - 1);
+                            let y1 = (y0 + 1).min(*ah as usize - 1);
+                            let tx = fx - x0 as f32;
+                            let ty = fy - y0 as f32;
+                            let awu = *aw as usize;
+                            let s = |xx: usize, yy: usize| a[yy * awu + xx] as f32 / 255.0;
+                            let top = s(x0, y0) + (s(x1, y0) - s(x0, y0)) * tx;
+                            let bot = s(x0, y1) + (s(x1, y1) - s(x0, y1)) * tx;
+                            return top + (bot - top) * ty;
+                        }
                         return 1.0;
                     }
                     let (x, y) = (grid_xy[i][0] as u64, grid_xy[i][1] as u64);
@@ -1669,7 +1684,7 @@ fn build_terrain(b: &mut Builder, map: &Arc<Package>, t: &upkg::terrain::Terrain
         if cfg!(target_os = "ios") {
             let mut chunk_tris: HashMap<(i32, i32), Vec<[u32; 3]>> = HashMap::new();
             for tri in &tris {
-                if li > 0 && tri.iter().all(|&v| weights[v as usize] <= 0.08) {
+                if li > 0 && tri.iter().all(|&v| weights[v as usize] <= 0.03) {
                     continue;
                 }
                 let gx = (grid_xy[tri[0] as usize][0] + grid_xy[tri[1] as usize][0] + grid_xy[tri[2] as usize][0]) / 3.0;
