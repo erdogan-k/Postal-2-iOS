@@ -1585,6 +1585,27 @@ fn build_terrain(b: &mut Builder, map: &Arc<Package>, t: &upkg::terrain::Terrain
     // centre: transparent sorting then orders layers purely by their depth bias.
     let (lo, hi) = positions.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))));
 
+    // Precompute shared 64x64-quad chunk bounds once on iOS (~65 chunks vs 229 at 32x32, cutting
+    // terrain draw calls 3.5x while keeping frustum culling effective on outdoor maps).
+    const IOS_CHUNK_QUADS: f32 = 64.0;
+    let ios_tile_bounds: HashMap<(i32, i32), (Vec3, Vec3)> = if cfg!(target_os = "ios") {
+        let mut tb: HashMap<(i32, i32), (Vec3, Vec3)> = HashMap::new();
+        for tri in &tris {
+            let gx = (grid_xy[tri[0] as usize][0] + grid_xy[tri[1] as usize][0] + grid_xy[tri[2] as usize][0]) / 3.0;
+            let gy = (grid_xy[tri[0] as usize][1] + grid_xy[tri[1] as usize][1] + grid_xy[tri[2] as usize][1]) / 3.0;
+            let key = ((gx / IOS_CHUNK_QUADS).floor() as i32, (gy / IOS_CHUNK_QUADS).floor() as i32);
+            let e = tb.entry(key).or_insert((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)));
+            for &v in tri {
+                let p = Vec3::from(positions[v as usize]);
+                e.0 = e.0.min(p);
+                e.1 = e.1.max(p);
+            }
+        }
+        tb
+    } else {
+        HashMap::new()
+    };
+
     let mut out = Vec::new();
     for (li, layer) in t.layers.iter().enumerate() {
         let mat_obj = b.lib.resolve(map, layer.texture);
@@ -1646,34 +1667,15 @@ fn build_terrain(b: &mut Builder, map: &Arc<Package>, t: &upkg::terrain::Terrain
             [(ra + layer.u_pan) / su, (rc + layer.v_pan) / sv]
         };
         if cfg!(target_os = "ios") {
-            // Spatially chunk terrain into 32x32-quad tiles on iOS so Bevy frustum culling
-            // drops off-screen terrain triangles and multi-layer AlphaMode::Blend overdraw.
-            // Every layer inside a given chunk appends the chunk's shared [clo, chi] bounds so
-            // all layers of that tile share one AABB centre and sort strictly by `depth_bias`.
-            const CHUNK_QUADS: f32 = 32.0;
             let mut chunk_tris: HashMap<(i32, i32), Vec<[u32; 3]>> = HashMap::new();
             for tri in &tris {
-                if li > 0 && tri.iter().all(|&v| weights[v as usize] <= 0.04) {
+                if li > 0 && tri.iter().all(|&v| weights[v as usize] <= 0.08) {
                     continue;
                 }
                 let gx = (grid_xy[tri[0] as usize][0] + grid_xy[tri[1] as usize][0] + grid_xy[tri[2] as usize][0]) / 3.0;
                 let gy = (grid_xy[tri[0] as usize][1] + grid_xy[tri[1] as usize][1] + grid_xy[tri[2] as usize][1]) / 3.0;
-                let key = ((gx / CHUNK_QUADS).floor() as i32, (gy / CHUNK_QUADS).floor() as i32);
+                let key = ((gx / IOS_CHUNK_QUADS).floor() as i32, (gy / IOS_CHUNK_QUADS).floor() as i32);
                 chunk_tris.entry(key).or_default().push(*tri);
-            }
-            // Compute shared chunk bounds across all triangles of each tile (from layer 0 geometry
-            // bounds via `tris`, or fallback to this layer's triangles if clipped).
-            let mut tile_bounds: HashMap<(i32, i32), (Vec3, Vec3)> = HashMap::new();
-            for tri in &tris {
-                let gx = (grid_xy[tri[0] as usize][0] + grid_xy[tri[1] as usize][0] + grid_xy[tri[2] as usize][0]) / 3.0;
-                let gy = (grid_xy[tri[0] as usize][1] + grid_xy[tri[1] as usize][1] + grid_xy[tri[2] as usize][1]) / 3.0;
-                let key = ((gx / CHUNK_QUADS).floor() as i32, (gy / CHUNK_QUADS).floor() as i32);
-                let e = tile_bounds.entry(key).or_insert((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)));
-                for &v in tri {
-                    let p = Vec3::from(positions[v as usize]);
-                    e.0 = e.0.min(p);
-                    e.1 = e.1.max(p);
-                }
             }
             let mut remap = vec![u32::MAX; n];
             let mut touched: Vec<usize> = Vec::new();
@@ -1708,7 +1710,7 @@ fn build_terrain(b: &mut Builder, map: &Arc<Package>, t: &upkg::terrain::Terrain
                 if md.indices.is_empty() {
                     continue;
                 }
-                let (clo, chi) = tile_bounds.get(&key).copied().unwrap_or((lo, hi));
+                let (clo, chi) = ios_tile_bounds.get(&key).copied().unwrap_or((lo, hi));
                 for corner in [clo, chi] {
                     md.positions.push(corner.to_array());
                     md.normals.push([0.0, 1.0, 0.0]);

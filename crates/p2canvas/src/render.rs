@@ -198,6 +198,8 @@ pub struct RenderCache {
     images: HashMap<(String, usize, bool), Option<Handle<Image>>>,
     materials: HashMap<(String, usize, u8, bool), (Handle<CanvasMaterial>, bool)>,
     pool: Vec<(Entity, Handle<Mesh>)>,
+    /// Last uploaded exact geometry hash per pooled batch (skips GPU mesh rebuild when unchanged).
+    pool_sigs: Vec<u64>,
     /// Diagnostics: last frame's batch and quad counts.
     pub batches: usize,
     pub quads: usize,
@@ -208,6 +210,7 @@ impl RenderCache {
     pub fn clear(&mut self) {
         self.images.clear();
         self.materials.clear();
+        self.pool_sigs.clear();
     }
 }
 
@@ -430,48 +433,100 @@ fn flush(
         start = end;
     }
 
-    // Build one mesh per batch; reuse pooled entities.
+    // Build one mesh per batch; reuse pooled entities and skip GPU re-upload when geometry is unchanged.
     let mut quads = 0;
+    let pool_len = cache.pool.len();
+    if cache.pool_sigs.len() < pool_len {
+        cache.pool_sigs.resize(pool_len, 0);
+    }
     for (bi, (mat, run)) in batches.iter().enumerate() {
         let n = run.len();
         quads += n;
-        let mut pos = Vec::with_capacity(n * 4);
-        let mut uv = Vec::with_capacity(n * 4);
-        let mut col = Vec::with_capacity(n * 4);
-        let mut idx = Vec::with_capacity(n * 6);
+        // FNV-1a 64-bit hash over screen dims + every quad's exact coordinates, UVs and color.
+        let mut sig: u64 = 0xcbf29ce484222325;
+        let mut mix = |v: u32| {
+            sig ^= v as u64;
+            sig = sig.wrapping_mul(0x100000001b3);
+        };
+        mix(sw.to_bits());
+        mix(sh.to_bits());
+        mix(n as u32);
         for it in run.iter() {
-            let base = pos.len() as u32;
-            let (x0, y0, x1, y1) = (it.x - sw * 0.5, sh * 0.5 - it.y, it.x + it.w - sw * 0.5, sh * 0.5 - (it.y + it.h));
-            pos.extend_from_slice(&[[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]);
-            uv.extend_from_slice(&[[it.u0, it.v0], [it.u1, it.v0], [it.u1, it.v1], [it.u0, it.v1]]);
-            let c = linear(it.color.0);
-            col.extend_from_slice(&[c; 4]);
-            idx.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+            mix(it.x.to_bits());
+            mix(it.y.to_bits());
+            mix(it.w.to_bits());
+            mix(it.h.to_bits());
+            mix(it.u0.to_bits());
+            mix(it.v0.to_bits());
+            mix(it.u1.to_bits());
+            mix(it.v1.to_bits());
+            mix(u32::from_le_bytes(it.color.0));
         }
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
-        mesh.insert_indices(Indices::U32(idx));
         let z = bi as f32 * 0.01;
         if let Some((e, mh)) = cache.pool.get(bi).cloned() {
-            let _ = meshes.insert(&mh, mesh);
+            if cache.pool_sigs[bi] != sig {
+                let mut pos = Vec::with_capacity(n * 4);
+                let mut uv = Vec::with_capacity(n * 4);
+                let mut col = Vec::with_capacity(n * 4);
+                let mut idx = Vec::with_capacity(n * 6);
+                for it in run.iter() {
+                    let base = pos.len() as u32;
+                    let (x0, y0, x1, y1) = (it.x - sw * 0.5, sh * 0.5 - it.y, it.x + it.w - sw * 0.5, sh * 0.5 - (it.y + it.h));
+                    pos.extend_from_slice(&[[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]);
+                    uv.extend_from_slice(&[[it.u0, it.v0], [it.u1, it.v0], [it.u1, it.v1], [it.u0, it.v1]]);
+                    let c = linear(it.color.0);
+                    col.extend_from_slice(&[c; 4]);
+                    idx.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+                }
+                let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+                mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+                mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
+                mesh.insert_indices(Indices::U32(idx));
+                let _ = meshes.insert(&mh, mesh);
+                cache.pool_sigs[bi] = sig;
+            }
             if let Ok((mut tf, mut vis, mut mm)) = batches_q.get_mut(e) {
-                tf.translation.z = z;
-                *vis = Visibility::Visible;
+                if (tf.translation.z - z).abs() > 1e-6 {
+                    tf.translation.z = z;
+                }
+                if *vis != Visibility::Visible {
+                    *vis = Visibility::Visible;
+                }
                 if mm.0 != *mat {
                     mm.0 = mat.clone();
                 }
             }
         } else {
+            let mut pos = Vec::with_capacity(n * 4);
+            let mut uv = Vec::with_capacity(n * 4);
+            let mut col = Vec::with_capacity(n * 4);
+            let mut idx = Vec::with_capacity(n * 6);
+            for it in run.iter() {
+                let base = pos.len() as u32;
+                let (x0, y0, x1, y1) = (it.x - sw * 0.5, sh * 0.5 - it.y, it.x + it.w - sw * 0.5, sh * 0.5 - (it.y + it.h));
+                pos.extend_from_slice(&[[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]);
+                uv.extend_from_slice(&[[it.u0, it.v0], [it.u1, it.v0], [it.u1, it.v1], [it.u0, it.v1]]);
+                let c = linear(it.color.0);
+                col.extend_from_slice(&[c; 4]);
+                idx.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+            }
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
+            mesh.insert_indices(Indices::U32(idx));
             let mh = meshes.add(mesh);
             let e = commands.spawn((Mesh2d(mh.clone()), MeshMaterial2d(mat.clone()), Transform::from_xyz(0.0, 0.0, z), NoFrustumCulling, CanvasBatch)).id();
             cache.pool.push((e, mh));
+            cache.pool_sigs.push(sig);
         }
     }
     for (e, _) in cache.pool.iter().skip(batches.len()) {
         if let Ok((_, mut vis, _)) = batches_q.get_mut(*e) {
-            *vis = Visibility::Hidden;
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
         }
     }
     *stats = CanvasStats { batches: batches.len(), quads, materials: cache.materials.len(), images: cache.images.len() };

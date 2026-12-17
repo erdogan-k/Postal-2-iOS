@@ -188,7 +188,7 @@ pub fn spawn_new_rigs(
                 commands.entity(s).remove::<bevy::camera::visibility::NoFrustumCulling>().insert((
                     rig.bounds,
                     bevy::camera::visibility::NoAutoAabb,
-                    bevy::camera::visibility::VisibilityRange::abrupt(0.0, 140.0),
+                    bevy::camera::visibility::VisibilityRange::abrupt(0.0, 100.0),
                     bevy::light::NotShadowReceiver,
                     Transform::from_translation(init_pos),
                 ));
@@ -254,9 +254,9 @@ pub fn pose_rigs(
             if let Some((cam_pos, cam_fwd)) = cam {
                 let d = actor_pos - cam_pos;
                 dist_sq = d.length_squared();
-                if dist_sq > 140.0 * 140.0 {
+                if dist_sq > 100.0 * 100.0 {
                     hidden = true;
-                } else if dist_sq > 12.0 * 12.0 {
+                } else if dist_sq > 10.0 * 10.0 {
                     let inv_d = dist_sq.sqrt().recip();
                     if d.dot(cam_fwd) * inv_d < -0.25 {
                         behind_cam = true;
@@ -291,7 +291,7 @@ pub fn pose_rigs(
         if hidden || behind_cam {
             continue;
         }
-        if cfg!(target_os = "ios") && dist_sq > 35.0 * 35.0 && (wf.wrapping_add(r.actor as u32) & 1) != 0 {
+        if cfg!(target_os = "ios") && dist_sq > 25.0 * 25.0 && (wf.wrapping_add(r.actor as u32) & 1) != 0 {
             continue;
         }
         let Some(x) = anims.get_mut(&r.actor) else {

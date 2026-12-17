@@ -591,8 +591,8 @@ fn cull_lights_ios(
     cams: Query<(&GlobalTransform, &Camera, Option<&RenderLayers>), With<Camera3d>>,
     mut lights: Query<(Entity, &GlobalTransform, &mut Visibility, Option<&PointLight>, Option<&SpotLight>), Or<(With<PointLight>, With<SpotLight>)>>,
 ) {
-    const MAX_ACTIVE_IOS_LIGHTS: usize = 8;
-    const MARGIN_M: f32 = 30.0;
+    const MAX_ACTIVE_IOS_LIGHTS: usize = 4;
+    const MARGIN_M: f32 = 18.0;
     let Some((cam_tf, _, _)) = cams.iter().filter(|(_, c, l)| c.is_active && l.is_none()).min_by_key(|(_, c, _)| c.order) else { return };
     let cam_pos = cam_tf.translation();
     let cam_fwd = cam_tf.forward().as_vec3();

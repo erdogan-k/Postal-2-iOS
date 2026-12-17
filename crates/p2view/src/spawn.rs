@@ -99,7 +99,7 @@ pub fn spawn_lights(commands: &mut Commands, data: &SceneData) {
                     eprintln!("sun part dir {d:?} colour {c:?} brightness {b}");
                 }
             }
-            if std::env::var_os("P2VIEW_SUN_MERGE").is_none() {
+            if !cfg!(target_os = "ios") && std::env::var_os("P2VIEW_SUN_MERGE").is_none() {
                 // The group nearest the brightest sun's direction is the main (shadowed) light.
                 let main_idx = s.parts.iter().enumerate().max_by(|a, b| a.1 .0.dot(main_dir).total_cmp(&b.1 .0.dot(main_dir))).map(|(i, _)| i);
                 for (i, (d, c, b)) in s.parts.iter().enumerate() {
@@ -116,18 +116,21 @@ pub fn spawn_lights(commands: &mut Commands, data: &SceneData) {
             }
             let s = scene::SunData { direction: main_dir, color: main.0, brightness: main.1, parts: vec![] };
             let dir = if s.direction.y < -0.05 { s.direction } else { Vec3::new(0.3, -0.8, 0.2).normalize() };
-            commands.spawn((
+            let sun_shadows = !cfg!(target_os = "ios") && std::env::var_os("P2VIEW_SUN_SHADOWS").is_some();
+            let mut sun_e = commands.spawn((
                 // Calibrated against the original suburbs-3 start view (out\render\s3_*.png vs
                 // out\ref\orig_sub3_t35.png). Linear in the summed sun LightBrightness: the
                 // original's night/day terrain ratio (ngt-suburbs-3 68 vs suburbs-3 383) is ~0.19.
-                DirectionalLight { color: srgb(s.color), illuminance: SUN_LUX_PER_BRIGHTNESS * s.brightness.max(0.0) * std::env::var("P2VIEW_SUN_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32), shadow_maps_enabled: std::env::var_os("P2VIEW_SUN_SHADOWS").is_some(), ..default() },
+                DirectionalLight { color: srgb(s.color), illuminance: SUN_LUX_PER_BRIGHTNESS * s.brightness.max(0.0) * sun_scale, shadow_maps_enabled: sun_shadows, ..default() },
+                Transform::IDENTITY.looking_to(dir, Vec3::Y),
+            ));
+            if sun_shadows {
                 // UE2 has no real-time sun shadows (baked lighting only, pawns get blob/projector
                 // shadows). Terrain receiving them blacked out sunlit roads (Estates, FIDELITY #32).
                 // Two cascades: each cascade re-batches and re-draws every shadow caster, which
                 // cost more than the rest of the opaque pass on outdoor maps with four.
-                bevy::light::CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 150.0, first_cascade_far_bound: 30.0, ..default() }.build(),
-                Transform::IDENTITY.looking_to(dir, Vec3::Y),
-            ));
+                sun_e.insert(bevy::light::CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 150.0, first_cascade_far_bound: 30.0, ..default() }.build());
+            }
         }
         None => {
             // Indoor/night maps without a sun: a weak fill light keeps unlit corners readable.
@@ -264,7 +267,7 @@ impl MergePlan {
 const MERGE_CELL_M: f32 = 39.0;
 
 fn merge_cell() -> f32 {
-    let default = if cfg!(target_os = "ios") { 75.0 } else { MERGE_CELL_M };
+    let default = if cfg!(target_os = "ios") { 120.0 } else { MERGE_CELL_M };
     std::env::var("P2VIEW_MERGE_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
@@ -431,8 +434,14 @@ pub fn spawn_scene_with(
             && m.uvs.len() == m.positions.len()
             && m.normals.len() == m.positions.len()
     };
-    // All of an actor's sections merge or none do: front ends pair entities with instances in order.
-    let unmergeable: std::collections::HashSet<usize> = if plan.is_some() && !no_merge { data.instances.iter().filter(|i| !section_ok(i)).map(|i| i.export).collect() } else { Default::default() };
+    // All of an actor's sections merge or none do on desktop; on iOS merge opaque/masked sections
+    // individually even if the actor also has a translucent window section (`merge_statics` retains
+    // any unmerged entities per-entity).
+    let unmergeable: std::collections::HashSet<usize> = if !cfg!(target_os = "ios") && plan.is_some() && !no_merge {
+        data.instances.iter().filter(|i| !section_ok(i)).map(|i| i.export).collect()
+    } else {
+        Default::default()
+    };
     for inst in &data.instances {
         let lit_colors = inst.light.as_ref().filter(|_| baked).and_then(|colors| {
             let src = &data.meshes[inst.mesh as usize];
@@ -488,7 +497,8 @@ pub fn spawn_scene_with(
             e.insert(a.clone());
         }
         actors.entry(inst.export).or_default().push(e.id());
-        if let Some(p) = plan.as_mut().filter(|_| !no_merge && !unmergeable.contains(&inst.export)) {
+        let can_merge = if cfg!(target_os = "ios") { section_ok(inst) } else { !unmergeable.contains(&inst.export) };
+        if let Some(p) = plan.as_mut().filter(|_| !no_merge && can_merge) {
             p.candidates.push(MergeCandidate { export: inst.export, entity: e.id(), mesh: inst.mesh, material: inst.material, zone: inst.zone, transform: inst.transform, colors: lit_colors });
         }
     }
