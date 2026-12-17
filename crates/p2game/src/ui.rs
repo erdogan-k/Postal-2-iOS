@@ -65,7 +65,8 @@ pub(crate) fn install(app: &mut App, sim: &mut Sim, game_root: &std::path::Path)
     app.add_plugins(CanvasPlugin { lib, clear: None }).insert_non_send(UiState { front, smoke, shots: Vec::new() });
     // PRUEBA (Android/iOS): cámara de limpieza. Las cámaras 3D y de lienzo no borran el fondo, así que
     // sin esto cada frame se dibuja encima del anterior. Esta cámara (orden -2) borra a negro y no
-    // dibuja nada (capa 31 vacía), y siempre va antes que las demás.
+    // dibuja nada (capa 31 vacía), y siempre va antes que las demás. When SkyCamera (order -1) is
+    // active it already clears the framebuffer, so we deactivate ClearCamera to skip a full-screen pass.
     if cfg!(any(target_os = "android", target_os = "ios")) {
         app.world_mut().spawn((
             bevy::prelude::Camera2d,
@@ -76,7 +77,25 @@ pub(crate) fn install(app: &mut App, sim: &mut Sim, game_root: &std::path::Path)
             },
             bevy::camera::visibility::RenderLayers::layer(31),
             Msaa::Off,
+            ClearCamera,
         ));
+        app.add_systems(bevy::prelude::PostUpdate, sync_clear_camera.before(bevy::camera::CameraUpdateSystems));
+    }
+}
+
+#[derive(bevy::prelude::Component)]
+struct ClearCamera;
+
+fn sync_clear_camera(
+    mut clear_cams: Query<&mut bevy::prelude::Camera, With<ClearCamera>>,
+    sky_cams: Query<&bevy::prelude::Camera, (With<p2view::outdoor::SkyCamera>, Without<ClearCamera>)>,
+) {
+    let sky_clears = sky_cams.iter().any(|c| c.is_active);
+    let want = !sky_clears;
+    for mut cam in &mut clear_cams {
+        if cam.is_active != want {
+            cam.is_active = want;
+        }
     }
 }
 
@@ -122,7 +141,7 @@ pub(crate) fn ui_frame(
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if sim.travelling {
+    if sim.travelling || sim.reload {
         return;
     }
     let Ok(mut win) = windows.single_mut() else { return };

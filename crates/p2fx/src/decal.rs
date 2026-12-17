@@ -289,7 +289,8 @@ impl Decals {
         self.next += 1;
         let draw = Arc::new(DecalDraw { id: self.next, batch, texture: spec.texture, style: spec.style });
         self.live.push(Live { owner: Some(a), life: None, draw });
-        let max = if self.max == 0 { 512 } else { self.max };
+        let default_max = if cfg!(target_os = "ios") { 96 } else { 512 };
+        let max = if self.max == 0 { default_max } else { self.max };
         while self.live.len() > max {
             match self.live.iter().position(|l| l.owner.is_none()) {
                 Some(i) => {

@@ -33,8 +33,8 @@ pub fn make_image(t: &scene::TexData) -> Image {
         ..default()
     };
     // 16x like the original's D3D renderer (Postal2.ini LevelOfAnisotropy=16).
-    // En Android/iOS 4x: el filtrado anisotrópico 16x cuesta lecturas de textura en la GPU móvil.
-    sampler.set_anisotropic_filter(if cfg!(any(target_os = "android", target_os = "ios")) { 4 } else { 16 });
+    // Android 4x, iOS 1x: cuts mobile TBDR texture fetch bandwidth on outdoor maps.
+    sampler.set_anisotropic_filter(if cfg!(target_os = "ios") { 1 } else if cfg!(target_os = "android") { 4 } else { 16 });
     img.sampler = ImageSampler::Descriptor(sampler);
     img
 }
@@ -264,7 +264,8 @@ impl MergePlan {
 const MERGE_CELL_M: f32 = 39.0;
 
 fn merge_cell() -> f32 {
-    std::env::var("P2VIEW_MERGE_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(MERGE_CELL_M)
+    let default = if cfg!(target_os = "ios") { 75.0 } else { MERGE_CELL_M };
+    std::env::var("P2VIEW_MERGE_CELL").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
 /// Appends `src` placed by `tf` to `dst`. Mirroring transforms keep their winding: the scene

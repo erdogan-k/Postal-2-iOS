@@ -578,7 +578,9 @@ pub fn build_scene(lib: &Library, map: &Arc<Package>, opts: &Options) -> upkg::R
             let tv = Vec3::from(model.vectors[s.texture_v as usize]);
             let normal = dir_to_bevy([n.plane[0], n.plane[1], n.plane[2]]).normalize_or_zero();
             // Lightmap: the node's render-section vertices carry atlas UVs in polygon order.
-            let section = (n.light_map >= 0).then(|| model.sections.get(n.section as usize)).flatten();
+            // On iOS baked lightmaps are discarded (`baked = false`), so do not fragment world BSP
+            // across dozens of unused lightmap atlases.
+            let section = (!cfg!(target_os = "ios") && n.light_map >= 0).then(|| model.sections.get(n.section as usize)).flatten();
             let lm_tex = section.map(|sec| sec.light_map_texture).filter(|&t| t >= 0 && (t as usize) < model.light_map_textures.len()).unwrap_or(-1);
             let target = if in_sky { &mut sky_world } else { &mut world };
             // The zone a surface belongs to: both sides in the same zone (or one side solid,
@@ -1643,6 +1645,82 @@ fn build_terrain(b: &mut Builder, map: &Arc<Package>, t: &upkg::terrain::Terrain
             let (ra, rc) = (a * cr - c * sr, a * sr + c * cr);
             [(ra + layer.u_pan) / su, (rc + layer.v_pan) / sv]
         };
+        if cfg!(target_os = "ios") {
+            // Spatially chunk terrain into 32x32-quad tiles on iOS so Bevy frustum culling
+            // drops off-screen terrain triangles and multi-layer AlphaMode::Blend overdraw.
+            // Every layer inside a given chunk appends the chunk's shared [clo, chi] bounds so
+            // all layers of that tile share one AABB centre and sort strictly by `depth_bias`.
+            const CHUNK_QUADS: f32 = 32.0;
+            let mut chunk_tris: HashMap<(i32, i32), Vec<[u32; 3]>> = HashMap::new();
+            for tri in &tris {
+                if li > 0 && tri.iter().all(|&v| weights[v as usize] <= 0.04) {
+                    continue;
+                }
+                let gx = (grid_xy[tri[0] as usize][0] + grid_xy[tri[1] as usize][0] + grid_xy[tri[2] as usize][0]) / 3.0;
+                let gy = (grid_xy[tri[0] as usize][1] + grid_xy[tri[1] as usize][1] + grid_xy[tri[2] as usize][1]) / 3.0;
+                let key = ((gx / CHUNK_QUADS).floor() as i32, (gy / CHUNK_QUADS).floor() as i32);
+                chunk_tris.entry(key).or_default().push(*tri);
+            }
+            // Compute shared chunk bounds across all triangles of each tile (from layer 0 geometry
+            // bounds via `tris`, or fallback to this layer's triangles if clipped).
+            let mut tile_bounds: HashMap<(i32, i32), (Vec3, Vec3)> = HashMap::new();
+            for tri in &tris {
+                let gx = (grid_xy[tri[0] as usize][0] + grid_xy[tri[1] as usize][0] + grid_xy[tri[2] as usize][0]) / 3.0;
+                let gy = (grid_xy[tri[0] as usize][1] + grid_xy[tri[1] as usize][1] + grid_xy[tri[2] as usize][1]) / 3.0;
+                let key = ((gx / CHUNK_QUADS).floor() as i32, (gy / CHUNK_QUADS).floor() as i32);
+                let e = tile_bounds.entry(key).or_insert((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)));
+                for &v in tri {
+                    let p = Vec3::from(positions[v as usize]);
+                    e.0 = e.0.min(p);
+                    e.1 = e.1.max(p);
+                }
+            }
+            let mut remap = vec![u32::MAX; n];
+            let mut touched: Vec<usize> = Vec::new();
+            for (key, ctris) in chunk_tris {
+                let mut md = MeshData { material: mat, ..Default::default() };
+                touched.clear();
+                for tri in &ctris {
+                    for &v in tri {
+                        let vi = v as usize;
+                        if remap[vi] == u32::MAX {
+                            remap[vi] = md.positions.len() as u32;
+                            touched.push(vi);
+                            md.positions.push(positions[vi]);
+                            md.normals.push(normals[vi]);
+                            md.uvs.push(uv_of(world[vi]));
+                            if let Some(l) = lit {
+                                let mut c = l[vi];
+                                if li > 0 {
+                                    c[3] = weights[vi];
+                                }
+                                md.colors.push(c);
+                            } else if li > 0 {
+                                md.colors.push([1.0, 1.0, 1.0, weights[vi]]);
+                            }
+                        }
+                        md.indices.push(remap[vi]);
+                    }
+                }
+                for &vi in &touched {
+                    remap[vi] = u32::MAX;
+                }
+                if md.indices.is_empty() {
+                    continue;
+                }
+                let (clo, chi) = tile_bounds.get(&key).copied().unwrap_or((lo, hi));
+                for corner in [clo, chi] {
+                    md.positions.push(corner.to_array());
+                    md.normals.push([0.0, 1.0, 0.0]);
+                    md.uvs.push([0.0, 0.0]);
+                    if lit.is_some() || li > 0 {
+                        md.colors.push([0.0, 0.0, 0.0, 0.0]);
+                    }
+                }
+                out.push(TerrainLayerMesh { mesh: md, texture, order: li as u32, alpha: None });
+            }
+            continue;
+        }
         let mut md = MeshData { material: mat, ..Default::default() };
         let mut remap = vec![u32::MAX; n];
         for tri in &tris {

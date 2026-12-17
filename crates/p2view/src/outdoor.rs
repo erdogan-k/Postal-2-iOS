@@ -39,6 +39,9 @@ impl Plugin for OutdoorPlugin {
             .add_systems(PostUpdate, sync_sky_camera.before(bevy::camera::CameraUpdateSystems).before(bevy::transform::TransformSystems::Propagate))
             .add_systems(PostUpdate, fog_far_plane.after(bevy::camera::CameraUpdateSystems))
             .add_systems(PostUpdate, crate::zones::zone_cull.after(bevy::transform::TransformSystems::Propagate).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
+        if cfg!(target_os = "ios") {
+            app.add_systems(PostUpdate, cull_lights_ios.after(bevy::transform::TransformSystems::Propagate).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
+        }
     }
 }
 
@@ -57,13 +60,19 @@ fn far_clip_matrix(p: &PerspectiveProjection, far: f32) -> Mat4 {
 /// beyond it. Without a far clip, geometry past the fog end (fully fog-coloured) was drawn as
 /// flat grey silhouettes over the sky (intro.fuk: the far-off set pieces looked like floating
 /// debris in the sky). Runs after Bevy's camera update and replaces the main camera's clip matrix.
-fn fog_far_plane(mut cams: Query<(&DistanceFog, &Projection, &mut Camera), (With<Camera3d>, Without<SkyCamera>)>, sky: Query<(), With<SkyCamera>>) {
+fn fog_far_plane(mut cams: Query<(&DistanceFog, &mut Projection, &mut Camera), (With<Camera3d>, Without<SkyCamera>)>, sky: Query<(), With<SkyCamera>>) {
     if sky.is_empty() {
         return;
     }
-    for (fog, proj, mut cam) in &mut cams {
+    for (fog, mut proj, mut cam) in &mut cams {
         let FogFalloff::Linear { end, .. } = &fog.falloff else { continue };
-        let Projection::Perspective(p) = proj else { continue };
+        let Projection::Perspective(ref mut p) = *proj else { continue };
+        if cfg!(target_os = "ios") {
+            let want_far = (*end).clamp(120.0, 500.0);
+            if (p.far - want_far).abs() > 1.0 {
+                p.far = want_far;
+            }
+        }
         if *end > p.near * 2.0 {
             let m = far_clip_matrix(p, *end);
             if cam.computed.clip_from_view != m {
@@ -261,17 +270,19 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
         let OutdoorSpawn { unlit, textures, materials, meshes, data, sky_lightmaps, sky_ambient, uv_anims } = s;
         // Terrain: layer 0 opaque, later layers splat with their alpha map.
         let skip_layers: Vec<u32> = std::env::var("P2VIEW_SKIP_LAYERS").map(|v| v.split(',').filter_map(|s| s.parse().ok()).collect()).unwrap_or_default();
+        let mut ios_mats: std::collections::HashMap<(u32, Option<u32>, bool), Handle<StandardMaterial>> = std::collections::HashMap::new();
+        let mut ios_chunks = 0usize;
+        let mut ios_tris = 0usize;
         for layer in data.terrain.iter().filter(|l| !skip_layers.contains(&l.order)) {
             if cfg!(target_os = "ios") {
-                eprintln!(
-                    "terrain layer order={} tex={:?} alpha={} tris={} colors={}",
-                    layer.order,
-                    layer.texture,
-                    layer.alpha.is_some(),
-                    layer.mesh.indices.len() / 3,
-                    layer.mesh.colors.len()
-                );
+                ios_chunks += 1;
+                ios_tris += layer.mesh.indices.len() / 3;
             }
+            let aabb = if cfg!(target_os = "ios") {
+                bevy::camera::primitives::Aabb::enclosing(layer.mesh.positions.iter().map(|p| Vec3::from(*p)))
+            } else {
+                None
+            };
             let mesh = world.resource_mut::<Assets<Mesh>>().add(build_mesh(&layer.mesh));
             let base = StandardMaterial {
                 base_color: if layer.texture.is_some() { Color::WHITE } else { Color::srgb(0.45, 0.5, 0.35) },
@@ -301,13 +312,23 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
                     }
                 }
                 _ => {
-                    let mat = world.resource_mut::<Assets<StandardMaterial>>().add(base);
+                    let mat = if cfg!(target_os = "ios") {
+                        let key = (layer.order, layer.texture, base.unlit);
+                        ios_mats.entry(key).or_insert_with(|| world.resource_mut::<Assets<StandardMaterial>>().add(base)).clone()
+                    } else {
+                        world.resource_mut::<Assets<StandardMaterial>>().add(base)
+                    };
                     let mut e = world.spawn((
                         Mesh3d(mesh),
                         MeshMaterial3d(mat),
                         Transform::IDENTITY,
-                        bevy::camera::visibility::NoFrustumCulling,
+                        bevy::light::NotShadowReceiver,
                     ));
+                    if let Some(aabb) = aabb {
+                        e.insert((aabb, bevy::camera::visibility::NoAutoAabb));
+                    } else {
+                        e.insert(bevy::camera::visibility::NoFrustumCulling);
+                    }
                     if layer.mesh.zone != 0 {
                         e.insert(crate::zones::ZoneTag(layer.mesh.zone));
                     }
@@ -316,6 +337,9 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
                     }
                 }
             }
+        }
+        if cfg!(target_os = "ios") && ios_chunks > 0 {
+            eprintln!("terrain: {ios_chunks} chunks, {ios_tris} tris, {} shared mats", ios_mats.len());
         }
         // Decorations: shared mesh/material handles batch into instanced draws.
         // (P2VIEW_NO_DECO / P2VIEW_NO_SKY env vars disable these for profiling.)
@@ -557,3 +581,46 @@ fn animate_lights(time: Res<Time>, mut q: Query<(&LightFx, Option<&mut PointLigh
         }
     }
 }
+
+/// On iOS (`baked = false`), all world geometry uses lit `StandardMaterial`. Keeping up to 160
+/// map PointLight/SpotLight entities active forces Bevy's 3D cluster grid and PBR fragment shader
+/// to evaluate dozens of distant indoor lights every frame. Hide distant lights (Bevy's
+/// `extract_lights` removes hidden lights from the render world) and keep at most the nearest 8
+/// lights within range of the main camera so interiors stay lit while outdoor GPU cost plummets.
+fn cull_lights_ios(
+    cams: Query<(&GlobalTransform, &Camera, Option<&RenderLayers>), With<Camera3d>>,
+    mut lights: Query<(Entity, &GlobalTransform, &mut Visibility, Option<&PointLight>, Option<&SpotLight>), Or<(With<PointLight>, With<SpotLight>)>>,
+) {
+    const MAX_ACTIVE_IOS_LIGHTS: usize = 8;
+    const MARGIN_M: f32 = 30.0;
+    let Some((cam_tf, _, _)) = cams.iter().filter(|(_, c, l)| c.is_active && l.is_none()).min_by_key(|(_, c, _)| c.order) else { return };
+    let cam_pos = cam_tf.translation();
+    let cam_fwd = cam_tf.forward().as_vec3();
+
+    let mut ranked: Vec<(Entity, f32)> = Vec::new();
+    for (e, tf, _, pl, sl) in &lights {
+        let range = pl.map(|p| p.range).or_else(|| sl.map(|s| s.range)).unwrap_or(0.0);
+        let delta = tf.translation() - cam_pos;
+        let dist = delta.length();
+        let edge_dist = dist - range;
+        if edge_dist > MARGIN_M {
+            continue;
+        }
+        // Slight penalty for lights behind the camera unless the player is inside their radius.
+        let behind_pen = if dist > range + 2.0 && delta.dot(cam_fwd) < 0.0 { 18.0 } else { 0.0 };
+        ranked.push((e, edge_dist + behind_pen));
+    }
+    if ranked.len() > MAX_ACTIVE_IOS_LIGHTS {
+        ranked.select_nth_unstable_by(MAX_ACTIVE_IOS_LIGHTS, |a, b| a.1.total_cmp(&b.1));
+        ranked.truncate(MAX_ACTIVE_IOS_LIGHTS);
+    }
+
+    for (e, _, mut vis, _, _) in &mut lights {
+        let keep = ranked.iter().any(|&(id, _)| id == e);
+        let want = if keep { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != want {
+            *vis = want;
+        }
+    }
+}
+

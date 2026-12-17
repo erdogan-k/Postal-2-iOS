@@ -82,6 +82,9 @@ pub struct RigAsset {
     pub data: Arc<RigData>,
     pub parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
     pub inv_bind: Handle<SkinnedMeshInverseBindposes>,
+    /// Conservative local AABB centered at the actor origin (for frustum culling when section
+    /// entity Transform tracks actor world position).
+    pub bounds: bevy::camera::primitives::Aabb,
 }
 
 pub struct Part {
@@ -451,7 +454,12 @@ impl RigCache {
             });
             parts.push((assets.meshes.add(bevy_mesh), material));
         }
-        Some(RigAsset { data: Arc::new(data), parts, inv_bind })
+        // Conservative rotation-invariant local AABB around the actor origin: covers bind-pose
+        // extent, mesh_xform offsets, running strides, and ragdolls without false frustum clips.
+        let max_r = pos.iter().map(|p| p.length()).fold(0.0f32, f32::max);
+        let half = (max_r * 1.6).clamp(2.2, 6.0);
+        let bounds = bevy::camera::primitives::Aabb { center: Vec3::ZERO.into(), half_extents: Vec3::splat(half).into() };
+        Some(RigAsset { data: Arc::new(data), parts, inv_bind, bounds })
     }
 
     /// Spawns joints and skinned sections for a rig and creates its animation instance with every

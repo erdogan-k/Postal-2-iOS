@@ -121,7 +121,7 @@ pub(crate) struct Sim {
     /// Called with the new Game after every level change (for subsystems that register hooks).
     pub(crate) on_travel: Vec<Box<dyn FnMut(&mut Game)>>,
     /// Set after travel so the scene is rebuilt on the next frame.
-    reload: bool,
+    pub(crate) reload: bool,
     /// A save load replaced the level this frame: `travel` drops the old level's entities and rigs
     /// (their actor ids are stale) before anything else reads them.
     loaded_save: bool,
@@ -414,6 +414,9 @@ pub(crate) fn process_memory_mb() -> Option<(f64, f64, f64)> {
 /// at runtime ("Resizing the view clustering Z slice list", lighting glitches for a few frames).
 /// Start them large enough for POSTAL 2 maps.
 fn cluster_capacity(settings: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>) {
+    if cfg!(target_os = "ios") {
+        return;
+    }
     if let Some(gpu) = settings.and_then(|s| s.into_inner().gpu_clustering.as_mut()) {
         // Only the Z slice list overflowed. The index list is re-uploaded per view every frame
         // at its full capacity, so it stays at Bevy's default.
@@ -779,7 +782,7 @@ fn load_scene(
         }
     }
     let mut dm = std::mem::take(&mut sim.dynmesh);
-    dm.level_loaded(&sim.game.world.vm, &rendered, sim.game.player_controller);
+    dm.level_loaded(&mut commands, &sim.game.world.vm, &rendered, sim.game.player_controller);
     println!("render: {} level actors with class-default static meshes drawn at runtime", dm.level_extra_count());
     if std::env::var_os("P2GAME_DYN_TRACE").is_some() {
         for (e, o) in &level_actors {
@@ -812,7 +815,7 @@ fn load_scene(
 }
 
 fn tick_script(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, ui: Res<crate::ui::UiInput>, mut sim: NonSendMut<Sim>) {
-    if sim.travelling {
+    if sim.travelling || sim.reload {
         return;
     }
     // Debug pause (P), only for free-camera viewing: with a player, P is a game key (and typing
@@ -866,7 +869,7 @@ fn tick_script(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, ui: Res<crate::
 /// `P2GAME_NO_MERGE` turns this off.
 fn merge_statics(mut commands: Commands, mut sim: NonSendMut<Sim>, mut meshes: ResMut<Assets<Mesh>>, materials: Res<Assets<StandardMaterial>>) {
     // Script frame 2 of the current level: the GameInfo's startup state code (PrepActorsByGroup) runs on the first tick.
-    if sim.travelling || sim.merge.is_none() || sim.level_frames < 2 {
+    if sim.travelling || sim.reload || sim.merge.is_none() || sim.level_frames < 2 {
         return;
     }
     let _t = SysTimer::new("merge");
@@ -967,7 +970,7 @@ fn mesh_census(
 }
 
 fn sync_transforms(mut commands: Commands, mut sim: NonSendMut<Sim>, mut q: Query<(&mut Transform, &mut Visibility)>) {
-    if sim.travelling {
+    if sim.travelling || sim.reload {
         return;
     }
     let _t = SysTimer::new("sync");
@@ -1034,7 +1037,7 @@ fn dyn_meshes(
     mut images: ResMut<Assets<Image>>,
     mut q: Query<(&mut Transform, &mut Visibility)>,
 ) {
-    if sim.travelling {
+    if sim.travelling || sim.reload {
         return;
     }
     let _t = SysTimer::new("dyn_meshes");
@@ -1055,7 +1058,7 @@ fn spawn_rigs(
     mut images: ResMut<Assets<Image>>,
     mut bindposes: ResMut<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
 ) {
-    if sim.travelling {
+    if sim.travelling || sim.reload {
         return;
     }
     let _t = SysTimer::new("spawn_rigs");
@@ -1094,12 +1097,19 @@ fn pose_rigs(
     rigs: Query<&crate::rigs::VmRig>,
     mut tfs: Query<&mut Transform, Without<crate::rigs::VmRig>>,
     mut vis: Query<&mut Visibility, Without<crate::rigs::VmRig>>,
+    cams: Query<(&GlobalTransform, &Camera, Option<&bevy::camera::visibility::RenderLayers>), With<Camera3d>>,
+    zones: Option<Res<p2view::zones::ZoneGraph>>,
 ) {
-    if sim.travelling {
+    if sim.travelling || sim.reload {
         return;
     }
     let _t = SysTimer::new("pose_rigs");
-    crate::rigs::pose_rigs(&sim.game.host, &sim.game.world.vm, &rigs, &mut tfs, &mut vis);
+    let cam = cams
+        .iter()
+        .filter(|(_, c, l)| c.is_active && l.is_none())
+        .min_by_key(|(_, c, _)| c.order)
+        .map(|(tf, _, _)| (tf.translation(), tf.forward().as_vec3()));
+    crate::rigs::pose_rigs(&sim.game.host, &sim.game.world.vm, &rigs, &mut tfs, &mut vis, cam, zones.as_deref());
 }
 
 thread_local! {

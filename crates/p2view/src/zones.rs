@@ -58,6 +58,7 @@ pub struct ZoneGraph {
     adj: Vec<ZoneSet>,
     bsp: Option<Arc<p2collide::bsp::Bsp>>,
     last: Option<usize>,
+    reachable_set: ZoneSet,
 }
 
 impl ZoneGraph {
@@ -67,13 +68,28 @@ impl ZoneGraph {
             adj[a as usize].insert(b);
             adj[b as usize].insert(a);
         }
-        ZoneGraph { adj, bsp, last: None }
+        ZoneGraph { adj, bsp, last: None, reachable_set: ZoneSet::ALL }
     }
 
     /// Drops the level's BSP reference and cached camera zone on travel.
     pub fn clear(&mut self) {
         self.bsp = None;
         self.last = None;
+        self.reachable_set = ZoneSet::ALL;
+    }
+
+    /// Returns whether an Unreal-space world point is in a BSP zone reachable from the camera's
+    /// current zone (returns `true` if no BSP or camera is in zone 0 / uninitialized).
+    pub fn point_visible(&self, ue_loc: [f32; 3]) -> bool {
+        if *NO_ZONE_CULL {
+            return true;
+        }
+        let Some(bsp) = self.bsp.as_ref() else { return true };
+        if self.last.is_none_or(|z| z == 0) {
+            return true;
+        }
+        let z = bsp.point_zone(Vec3::from(ue_loc));
+        z == 0 || z > 255 || self.reachable_set.contains(z as u8)
     }
 
     /// Zones reachable from `z` through portals, not passing through zone 0 (the unzoned void).
@@ -125,6 +141,7 @@ pub fn zone_cull(
     }
     g.last = Some(zone);
     let vis = g.reachable(zone);
+    g.reachable_set = vis;
     if std::env::var_os("P2VIEW_ZONE_TRACE").is_some() {
         println!("ZONECULL camera zone {zone} visible {vis:x}");
     }

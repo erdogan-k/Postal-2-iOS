@@ -596,7 +596,7 @@ fn canvas_meshes(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let st = &mut *st;
-    if sim.travelling {
+    if sim.travelling || sim.reload {
         for (_, (_, es)) in st.shown.drain() {
             for e in es {
                 if let Ok(mut ec) = commands.get_entity(e) {
@@ -700,7 +700,7 @@ fn canvas_meshes(
                 .sections(lib, path, &skins, &mut meshes, &mut materials, &mut images)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(m, mat)| {
+                .map(|(m, mat, _)| {
                     // Unlit copy: the canvas draws these at their texture colour.
                     let mut src = materials.get(&mat).cloned().unwrap_or_default();
                     // Shader OB_Darken (MapScreen's ArrowBox: a cyan arrow on black) multiplies
@@ -836,7 +836,7 @@ fn fp_weapon(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut canvas: ResMut<CanvasMeshes>,
 ) {
-    if sim.travelling {
+    if sim.travelling || sim.reload {
         natives::with_context(|ctx| ctx.actor_draws.clear());
         for (_, r) in st.rigs.drain() {
             if let Ok(mut ec) = commands.get_entity(r.root) {

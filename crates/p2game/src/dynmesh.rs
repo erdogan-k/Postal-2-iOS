@@ -145,8 +145,8 @@ pub struct DynMeshTracker {
     /// Highest actor id handled at load (everything at or below it is a level actor or skipped).
     floor: Option<ObjId>,
     actors: HashMap<ObjId, DynActor>,
-    /// Per static mesh path: section meshes and materials (None if the mesh failed to load).
-    cache: HashMap<String, Option<Vec<(Handle<Mesh>, Handle<StandardMaterial>)>>>,
+    /// Per static mesh path: section meshes, materials and local AABB (None if the mesh failed to load).
+    cache: HashMap<String, Option<Vec<(Handle<Mesh>, Handle<StandardMaterial>, Option<bevy::camera::primitives::Aabb>)>>>,
     textures: HashMap<(usize, usize), Option<Handle<Image>>>,
     pub spawned: usize,
 }
@@ -175,8 +175,14 @@ impl DynMeshTracker {
     /// Call when a level finishes loading. `rendered` are the level actors p2view already drew
     /// (their StaticMesh is saved in the map); other level actors that draw a static mesh (from
     /// their class defaults, e.g. ShovelPickup in the suburbs-3 shed) are drawn here.
-    pub fn level_loaded(&mut self, vm: &Vm, rendered: &HashSet<ObjId>, player: Option<ObjId>) {
-        self.actors.clear();
+    pub fn level_loaded(&mut self, commands: &mut Commands, vm: &Vm, rendered: &HashSet<ObjId>, player: Option<ObjId>) {
+        for (_, d) in self.actors.drain() {
+            for e in d.sections {
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.despawn();
+                }
+            }
+        }
         self.floor = vm.actors.iter().copied().max();
         self.level_extra = vm.actors.iter().copied().filter(|a| !rendered.contains(a) && static_mesh_path(vm, *a, player).is_some()).collect();
         self.level_actors = vm.actors.iter().copied().filter(|a| !self.level_extra.contains(a)).collect();
@@ -292,8 +298,8 @@ impl DynMeshTracker {
         h
     }
 
-    /// Section meshes and materials of a static mesh (cached per path).
-    pub(crate) fn sections(&mut self, lib: &Library, path: &str, skins: &[Option<Obj>], meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Option<Vec<(Handle<Mesh>, Handle<StandardMaterial>)>> {
+    /// Section meshes, materials and local AABBs of a static mesh (cached per path).
+    pub(crate) fn sections(&mut self, lib: &Library, path: &str, skins: &[Option<Obj>], meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Option<Vec<(Handle<Mesh>, Handle<StandardMaterial>, Option<bevy::camera::primitives::Aabb>)>> {
         // Keyed by the skin materials themselves: severed limbs and stumps share one mesh but
         // take each victim's body skin (Limb/Stump.Setup*: Skins[0] = the pawn's skin).
         let key = if skins.iter().any(|s| s.is_some()) {
@@ -312,6 +318,7 @@ impl DynMeshTracker {
                 println!("dynmesh mesh {path} bounds {:?}..{:?} vert z max {:?}", sm.bounds_min, sm.bounds_max, sm.positions.iter().map(|p| p[2]).fold(f32::MIN, f32::max));
             }
             let pos: Vec<[f32; 3]> = sm.positions.iter().map(|p| to_bevy(*p).to_array()).collect();
+            let aabb = bevy::camera::primitives::Aabb::enclosing(pos.iter().map(|p| Vec3::from(*p)));
             let nrm: Vec<[f32; 3]> = sm.normals.iter().map(|n| Vec3::new(n[0], n[2], n[1]).normalize_or_zero().to_array()).collect();
             let uvs = if sm.uvs.len() == pos.len() { sm.uvs.clone() } else { vec![[0.0; 2]; pos.len()] };
             let mut out = Vec::new();
@@ -362,7 +369,7 @@ impl DynMeshTracker {
                         cull_mode: if two_sided { None } else { Some(bevy::render::render_resource::Face::Back) },
                         ..default()
                     });
-                    out.push((meshes.add(m), material));
+                    out.push((meshes.add(m), material, aabb));
                     continue;
                 }
                 let material = materials.add(StandardMaterial {
@@ -384,7 +391,7 @@ impl DynMeshTracker {
                     depth_bias: if blended { std::env::var("P2GAME_GLASS_BIAS").ok().and_then(|v| v.parse().ok()).unwrap_or(100_000.0) } else { 0.0 },
                     ..default()
                 });
-                out.push((meshes.add(m), material));
+                out.push((meshes.add(m), material, aabb));
             }
             (!out.is_empty()).then_some(out)
         })();
@@ -594,7 +601,16 @@ pub fn update(
             .sections(lib, &path, &skins, meshes, materials, images)
             .unwrap_or_default()
             .into_iter()
-            .map(|(m, mat)| commands.spawn((Mesh3d(m), MeshMaterial3d(mat), Transform::IDENTITY, Visibility::Hidden)).id())
+            .map(|(m, mat, aabb)| {
+                let mut ec = commands.spawn((Mesh3d(m), MeshMaterial3d(mat), Transform::IDENTITY, Visibility::Hidden));
+                if let Some(aabb) = aabb {
+                    ec.insert((aabb, bevy::camera::visibility::NoAutoAabb));
+                }
+                if cfg!(target_os = "ios") {
+                    ec.insert((bevy::camera::visibility::VisibilityRange::abrupt(0.0, 95.0), bevy::light::NotShadowReceiver));
+                }
+                ec.id()
+            })
             .collect();
         // Level pickups lying still get static (baked-style) vertex lighting on desktop.
         // On iOS `baked` is off: skip baking so ~470 pickups share cached StandardMaterial/Mesh

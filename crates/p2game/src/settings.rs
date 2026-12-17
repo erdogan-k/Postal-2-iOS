@@ -516,7 +516,63 @@ impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "settings.wgsl");
         app.add_plugins(FullscreenMaterialPlugin::<Grade>::default()).add_systems(Update, apply).add_systems(Last, frame_limit);
+        #[cfg(target_os = "ios")]
+        app.add_systems(Update, ios_scale_guard);
     }
+}
+
+/// On iPhone 3x Retina displays (e.g. 2532x1170), rendering 5-6 passes at full native resolution
+/// saturates GPU fillrate and thermal budget. Lower `UIView.contentScaleFactor` to 1.5x
+/// (1266x585 = 4x fewer pixels, ~27 MB less swapchain+depth VRAM) while keeping logical size
+/// (844x390) identical so UI and touch coordinates stay 100% aligned.
+///
+/// Also guards against winit 0.30.13's `WinitView::layoutSubviews` bug, which emits `Resized`
+/// using `UIScreen.scale` (3.0) instead of `UIView.contentScaleFactor`, reverting physical size
+/// to 2532x1170 after initial layout or Control Center gestures.
+#[cfg(target_os = "ios")]
+fn ios_scale_guard(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
+    mut cooldown: Local<u8>,
+    mut logged: Local<bool>,
+) {
+    use winit::platform::ios::WindowExtIOS;
+    if *cooldown > 0 {
+        *cooldown -= 1;
+        return;
+    }
+    let target = std::env::var("P2IOS_SCALE")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|&s| (1.0..=3.0).contains(&s))
+        .unwrap_or(1.5);
+    let Ok(win) = windows.single() else { return };
+    bevy::winit::WINIT_WINDOWS.with_borrow(|ww| {
+        for (_, w) in ww.windows.iter() {
+            let cur_scale = w.scale_factor();
+            let expected = w.outer_size();
+            let scale_wrong = (cur_scale - target).abs() > 0.05 || (win.scale_factor() as f64 - target).abs() > 0.05;
+            let size_wrong = expected.width > 0
+                && expected.height > 0
+                && (win.physical_width().abs_diff(expected.width) > 4
+                    || win.physical_height().abs_diff(expected.height) > 4);
+            if scale_wrong || size_wrong {
+                w.set_scale_factor(target);
+                *cooldown = 4;
+                if !*logged || size_wrong {
+                    *logged = true;
+                    crate::perflog::report(&format!(
+                        "video: ios scale -> {target} (was {}x{} @{:.2}, expected {}x{})",
+                        win.physical_width(),
+                        win.physical_height(),
+                        win.scale_factor(),
+                        expected.width,
+                        expected.height,
+                    ));
+                }
+            }
+        }
+    });
 }
 
 fn apply(

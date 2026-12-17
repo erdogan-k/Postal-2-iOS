@@ -126,6 +126,10 @@ fn draw_vm_frame(
             (Some((l, v)), true) => (*v, Some(l.clone())),
             _ => (view, None),
         };
+        let dist_culled = cfg!(target_os = "ios") && !sys.first_person && {
+            let d = sys.owner.location - view.location;
+            d.length_squared() > (100.0 * 52.5) * (100.0 * 52.5)
+        };
         for (i, def) in sys.defs.iter().enumerate() {
             let st = &sys.state.emitters[i];
             let res = &sys.res[i];
@@ -137,7 +141,7 @@ fn draw_vm_frame(
             for (s, section) in sections {
                 let key = (sys.id, i, s);
                 batch.clear();
-                if !(st.disabled && st.live == 0) {
+                if !dist_culled && !(st.disabled && st.live == 0) {
                     match (section, &res.mesh) {
                         (Some(s), Some(m)) => build_mesh_section(def, st, &sys.owner, m, s, &mut batch),
                         _ => build_emitter_def(def, st, &sys.owner, &view, &mut batch),
@@ -253,6 +257,11 @@ fn draw_vm_frame(
         if ents.decals.contains_key(&d.id) {
             continue;
         }
+        let decal_aabb = if cfg!(target_os = "ios") {
+            bevy::camera::primitives::Aabb::enclosing(d.batch.positions.iter().map(|p| Vec3::from(*p)))
+        } else {
+            None
+        };
         let mut m = empty_mesh(false);
         fill_mesh(&mut m, &d.batch);
         if debug {
@@ -267,7 +276,13 @@ fn draw_vm_frame(
         let mesh = meshes.add(m);
         let key = ParticleKey { style: d.style as u8, z_test: true, z_write: false };
         let mat = cache.material(&mut images, &mut mats, d.texture.as_ref(), false, key, false, 0, -50);
-        let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::IDENTITY, Visibility::Inherited, NoFrustumCulling, NotShadowCaster, NotShadowReceiver)).id();
+        let mut ec = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::IDENTITY, Visibility::Inherited, NotShadowCaster, NotShadowReceiver));
+        if let Some(aabb) = decal_aabb {
+            ec.insert((aabb, bevy::camera::visibility::NoAutoAabb, bevy::camera::visibility::VisibilityRange::abrupt(0.0, 80.0)));
+        } else {
+            ec.insert(NoFrustumCulling);
+        }
+        let e = ec.id();
         ents.decals.insert(d.id, e);
     }
     ents.decals.retain(|id, e| {

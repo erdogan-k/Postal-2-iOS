@@ -182,6 +182,18 @@ pub fn spawn_new_rigs(
         // The part's own AnimInstance is unused: the VM-side instance in GameHost drives the pose.
         let part = cache.spawn_part(commands, &host.lib, &rig, &[]);
         let sections = part.sections.clone();
+        if cfg!(target_os = "ios") {
+            let init_pos = p2anim::rig::to_bevy(vm.actor_loc(a));
+            for &s in &sections {
+                commands.entity(s).remove::<bevy::camera::visibility::NoFrustumCulling>().insert((
+                    rig.bounds,
+                    bevy::camera::visibility::NoAutoAabb,
+                    bevy::camera::visibility::VisibilityRange::abrupt(0.0, 140.0),
+                    bevy::light::NotShadowReceiver,
+                    Transform::from_translation(init_pos),
+                ));
+            }
+        }
         let e = commands.spawn((VmRig { actor: a, joints: part.joints, sections: part.sections }, Transform::IDENTITY, Visibility::default())).id();
         tracker.sections.insert(e, sections);
         tracker.skin_sigs.insert(a, skins_sig(vm, a));
@@ -214,7 +226,15 @@ pub fn spawn_new_rigs(
 }
 
 /// Poses every rig from its actor's animation instance and placement.
-pub fn pose_rigs(host: &GameHost, vm: &Vm, rigs: &Query<&VmRig>, tfs: &mut Query<&mut Transform, Without<VmRig>>, vis: &mut Query<&mut Visibility, Without<VmRig>>) {
+pub fn pose_rigs(
+    host: &GameHost,
+    vm: &Vm,
+    rigs: &Query<&VmRig>,
+    tfs: &mut Query<&mut Transform, Without<VmRig>>,
+    vis: &mut Query<&mut Visibility, Without<VmRig>>,
+    cam: Option<(Vec3, Vec3)>,
+    zones: Option<&p2view::zones::ZoneGraph>,
+) {
     let c = c_mat();
     let ci = c.inverse();
     let mut anims = host.anims.borrow_mut();
@@ -224,7 +244,29 @@ pub fn pose_rigs(host: &GameHost, vm: &Vm, rigs: &Query<&VmRig>, tfs: &mut Query
     static WATCH_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let wf = WATCH_FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     for r in rigs.iter() {
-        let hidden = render_hidden(vm, r.actor);
+        let mut hidden = render_hidden(vm, r.actor);
+        let mut dist_sq = 0.0f32;
+        let mut behind_cam = false;
+        let mut actor_pos = Vec3::ZERO;
+        if cfg!(target_os = "ios") && !hidden {
+            let loc = vm.actor_loc(r.actor);
+            actor_pos = p2anim::rig::to_bevy(loc);
+            if let Some((cam_pos, cam_fwd)) = cam {
+                let d = actor_pos - cam_pos;
+                dist_sq = d.length_squared();
+                if dist_sq > 140.0 * 140.0 {
+                    hidden = true;
+                } else if dist_sq > 12.0 * 12.0 {
+                    let inv_d = dist_sq.sqrt().recip();
+                    if d.dot(cam_fwd) * inv_d < -0.25 {
+                        behind_cam = true;
+                    }
+                }
+            }
+            if !hidden && zones.is_some_and(|z| !z.point_visible(loc)) {
+                hidden = true;
+            }
+        }
         if let Some(w) = &watch {
             if wf % 60 == 0 && vm.classes[vm.objects[r.actor].class].name.to_ascii_lowercase().contains(w.as_str()) {
                 let sec_vis: Vec<String> = r.sections.iter().filter_map(|&s| vis.get(s).ok().map(|v| format!("{v:?}"))).collect();
@@ -238,8 +280,18 @@ pub fn pose_rigs(host: &GameHost, vm: &Vm, rigs: &Query<&VmRig>, tfs: &mut Query
                     *v = want;
                 }
             }
+            if cfg!(target_os = "ios") && !hidden {
+                if let Ok(mut tf) = tfs.get_mut(s) {
+                    if (tf.translation - actor_pos).length_squared() > 0.09 {
+                        tf.translation = actor_pos;
+                    }
+                }
+            }
         }
-        if hidden {
+        if hidden || behind_cam {
+            continue;
+        }
+        if cfg!(target_os = "ios") && dist_sq > 35.0 * 35.0 && (wf.wrapping_add(r.actor as u32) & 1) != 0 {
             continue;
         }
         let Some(x) = anims.get_mut(&r.actor) else {

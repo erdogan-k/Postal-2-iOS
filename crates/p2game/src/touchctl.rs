@@ -225,8 +225,11 @@ pub(crate) fn frame(
                     let d = p - f.last;
                     if d != Vec2::ZERO {
                         let g = layout.look_sensitivity;
-                        out.events.push(ev(Key::MOUSE_X, KeyAction::Axis, d.x * g * scale));
-                        out.events.push(ev(Key::MOUSE_Y, KeyAction::Axis, -d.y * g * scale));
+                        // On iOS we lower UIView.contentScaleFactor (e.g. 3.0 -> 1.5) to cut GPU
+                        // fillrate; keep camera look delta independent of render scale.
+                        let look_scale = if cfg!(target_os = "ios") { 3.0 } else { scale };
+                        out.events.push(ev(Key::MOUSE_X, KeyAction::Axis, d.x * g * look_scale));
+                        out.events.push(ev(Key::MOUSE_Y, KeyAction::Axis, -d.y * g * look_scale));
                     }
                 }
             }
