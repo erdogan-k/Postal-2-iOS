@@ -161,6 +161,10 @@ impl DynMeshTracker {
                 }
             }
         }
+        self.level_extra.clear();
+        self.level_actors.clear();
+        self.floor = None;
+        self.lighting = None;
         self.cache.clear();
         self.textures.clear();
         self.ahead = None;
@@ -317,9 +321,10 @@ impl DynMeshTracker {
                 if idx.is_empty() {
                     continue;
                 }
-                // MAIN_WORLD too: bake_sections later copies these (cached across levels) to add
-                // vertex colours, which needs the vertex data after the mesh has been extracted.
-                let m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD)
+                // MAIN_WORLD too on desktop: bake_sections copies these to add vertex colours.
+                // On iOS bake_sections is disabled, so keep meshes in RENDER_WORLD only.
+                let usage = if cfg!(target_os = "ios") { RenderAssetUsages::RENDER_WORLD } else { RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD };
+                let m = Mesh::new(PrimitiveTopology::TriangleList, usage)
                     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
                     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm.clone())
                     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs.clone())
@@ -591,9 +596,10 @@ pub fn update(
             .into_iter()
             .map(|(m, mat)| commands.spawn((Mesh3d(m), MeshMaterial3d(mat), Transform::IDENTITY, Visibility::Hidden)).id())
             .collect();
-        // Level pickups lying still get static (baked-style) vertex lighting, like the map's own
-        // static meshes, instead of the dim dynamic lights.
-        if tracker.level_extra.contains(&a) && std::env::var_os("P2GAME_DYN_DYNAMIC").is_none() {
+        // Level pickups lying still get static (baked-style) vertex lighting on desktop.
+        // On iOS `baked` is off: skip baking so ~470 pickups share cached StandardMaterial/Mesh
+        // handles instead of cloning 470 meshes + 470 lightmap textures + BakedMaterial pipelines.
+        if !cfg!(target_os = "ios") && tracker.level_extra.contains(&a) && std::env::var_os("P2GAME_DYN_DYNAMIC").is_none() {
             if let Some(lit) = tracker.lighting.as_ref() {
                 if let Some(job) = bake_job(lib, vm, a, &path, lit) {
                     bakes.push((job, sections.clone()));

@@ -36,6 +36,18 @@ pub(crate) struct FpsText;
 #[cfg(target_os = "ios")]
 unsafe extern "C" {
     fn p2_ios_memory_mb(used_mb: *mut u64, avail_mb: *mut u64);
+    fn p2_ios_take_memory_warning() -> i32;
+}
+
+pub(crate) fn take_memory_warning() -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        unsafe { p2_ios_take_memory_warning() != 0 }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        false
+    }
 }
 
 pub(crate) fn mem_tag() -> String {

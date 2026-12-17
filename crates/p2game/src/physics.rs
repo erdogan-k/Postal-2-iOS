@@ -89,6 +89,11 @@ pub fn current() -> Option<Rc<PhysHost>> {
     CURRENT.with(|c| c.borrow().clone())
 }
 
+/// Drops the current level's physics/collision world so its BVH and triangle mesh are freed before travel.
+pub fn clear_current() {
+    CURRENT.with(|c| *c.borrow_mut() = None);
+}
+
 /// The current level's static collision (BSP, level static meshes, terrain), shared with other
 /// subsystems (particle collision, decals) so they need not build their own.
 pub fn level_collision() -> Option<std::sync::Arc<p2collide::World>> {

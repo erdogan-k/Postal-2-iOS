@@ -53,6 +53,26 @@ pub fn current() -> Option<SharedFx> {
     CURRENT.with(|c| c.borrow().clone())
 }
 
+/// Releases the current level's FxWorld, queued render snapshot, and cached FX textures/meshes/maps.
+pub fn clear_level_caches() {
+    CURRENT.with(|c| *c.borrow_mut() = None);
+    QUEUE.with(|q| {
+        if let Some(m) = q.borrow().as_ref() {
+            *m.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+    });
+    trim_caches();
+}
+
+/// Evicts cached FX textures, meshes, and large packages from FxLibrary (safe mid-level on memory warnings).
+pub fn trim_caches() {
+    LIB.with(|l| {
+        if let Some(lib) = l.borrow().as_ref() {
+            lib.clear_caches();
+        }
+    });
+}
+
 fn level_hook(host: &GameHost, _vm: &mut Vm) {
     let Some(lib) = LIB.with(|s| s.borrow().clone()) else { return };
     let map = host.map.borrow().clone();

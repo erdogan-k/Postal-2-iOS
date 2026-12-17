@@ -506,13 +506,13 @@ pub fn console_command(vm: &mut Vm, from: Option<ObjId>, cmd: &str) -> Option<St
 /// Answers `Host::resource_prop` for textures, materials and fonts (`USize`, `VSize`, `UClamp`,
 /// `VClamp`, `UBits`, `VBits`, `MaterialUSize`/`MaterialVSize`, `Format`, `bMasked`, ...).
 pub fn resource_prop(db: &MaterialDb, path: &str, prop: &str) -> Option<Value> {
-    let obj = db.find(path, None)?;
-    let class = obj.class().to_ascii_lowercase();
     let p = prop.to_ascii_lowercase();
     if matches!(p.as_str(), "usize" | "vsize" | "materialusize" | "materialvsize") {
-        let (w, h) = db.size(&obj);
+        let (w, h) = db.path_size(path)?;
         return Some(Value::Int(if p.starts_with('u') || p == "materialusize" { w } else { h }));
     }
+    let obj = db.find(path, None)?;
+    let class = obj.class().to_ascii_lowercase();
     let (_, props) = upkg::begin_object(&obj.pkg, obj.export).ok()?;
     let v = props.get(prop).cloned();
     Some(match v {

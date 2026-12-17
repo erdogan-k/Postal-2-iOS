@@ -28,11 +28,14 @@ pub struct OutdoorPlugin;
 
 impl Plugin for OutdoorPlugin {
     fn build(&self, app: &mut App) {
-        app.world_mut()
-            .resource_mut::<Assets<Shader>>()
-            .insert(SPLAT_SHADER.id(), Shader::from_wgsl(include_str!("terrain_splat.wgsl"), "p2view/terrain_splat.wgsl"))
-            .expect("register terrain shader");
-        app.add_plugins(MaterialPlugin::<SplatMaterial>::default()).add_systems(Update, (animate_lights, ue2_display, crate::uvanim::animate_uvs, crate::uvanim::animate_textures))
+        if !cfg!(target_os = "ios") {
+            app.world_mut()
+                .resource_mut::<Assets<Shader>>()
+                .insert(SPLAT_SHADER.id(), Shader::from_wgsl(include_str!("terrain_splat.wgsl"), "p2view/terrain_splat.wgsl"))
+                .expect("register terrain shader");
+            app.add_plugins(MaterialPlugin::<SplatMaterial>::default());
+        }
+        app.add_systems(Update, (animate_lights, ue2_display, crate::uvanim::animate_uvs, crate::uvanim::animate_textures))
             .add_systems(PostUpdate, sync_sky_camera.before(bevy::camera::CameraUpdateSystems).before(bevy::transform::TransformSystems::Propagate))
             .add_systems(PostUpdate, fog_far_plane.after(bevy::camera::CameraUpdateSystems))
             .add_systems(PostUpdate, crate::zones::zone_cull.after(bevy::transform::TransformSystems::Propagate).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
@@ -408,7 +411,7 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
                     e.insert(a);
                 }
             }
-            world.spawn((
+            let mut sky_cam = world.spawn((
                 Camera3d::default(),
                 Camera { order: -1, ..default() },
                 Projection::Perspective(PerspectiveProjection { fov: 75f32.to_radians(), near: 0.1, far: 4000.0, ..default() }),
@@ -417,6 +420,9 @@ pub fn spawn_outdoor(commands: &mut Commands, s: OutdoorSpawn, build_mesh: fn(&M
                 SkyCamera { origin: sky.origin },
                 overlay_cluster_config(),
             ));
+            if cfg!(any(target_os = "android", target_os = "ios")) {
+                sky_cam.insert(Msaa::Off);
+            }
         }
     });
 }

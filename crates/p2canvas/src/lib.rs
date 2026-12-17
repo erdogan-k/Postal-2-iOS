@@ -18,4 +18,4 @@ pub mod shell;
 
 pub use canvas::{Canvas, DrawItem, MaterialSizer, Rgba, style};
 pub use font::CanvasFont;
-pub use render::{CanvasAssets, CanvasCamera, CanvasPlugin, CanvasStats, HudCanvas};
+pub use render::{CanvasAssets, CanvasCamera, CanvasPlugin, CanvasStats, HudCanvas, RenderCache};

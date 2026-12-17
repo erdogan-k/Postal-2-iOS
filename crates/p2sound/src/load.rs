@@ -132,6 +132,12 @@ impl SoundCache {
     pub fn clear_music(&mut self) {
         self.music.clear();
     }
+
+    /// Drops both cached SFX and music PCM tracks to reclaim RAM on travel / memory warnings.
+    pub fn clear_all(&mut self) {
+        self.sounds.clear();
+        self.music.clear();
+    }
 }
 
 /// The file [`SoundCache::music`] would decode for `song`.
@@ -143,7 +149,7 @@ pub fn music_path(game: &Path, song: &str) -> Option<PathBuf> {
     cands.into_iter().find(|p| p.is_file())
 }
 
-/// Decodes an Ogg Vorbis or WAV file to stereo/mono f32.
+/// Decodes an Ogg Vorbis or WAV file to stereo/mono i16 PCM.
 pub fn decode_file(path: &Path) -> Option<SoundData> {
     use rodio::Source;
     let bytes = std::fs::read(path).ok()?;
@@ -154,7 +160,7 @@ pub fn decode_file(path: &Path) -> Option<SoundData> {
     let dec = rodio::Decoder::try_from(std::io::Cursor::new(bytes)).ok()?;
     let channels = dec.channels().get();
     let rate = dec.sample_rate().get();
-    let samples: Vec<f32> = dec.collect();
+    let samples: Vec<i16> = dec.map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect();
     let samples = if channels <= 2 { samples } else { samples.chunks(channels as usize).flat_map(|f| [f[0], f[1]]).collect() };
     Some(SoundData { name: path.display().to_string(), sample_rate: rate, channels: channels.clamp(1, 2), samples, loop_frames: None })
 }

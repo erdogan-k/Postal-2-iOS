@@ -29,6 +29,10 @@ pub(crate) struct DevMenuPlugin;
 
 impl Plugin for DevMenuPlugin {
     fn build(&self, app: &mut App) {
+        if cfg!(target_os = "ios") {
+            app.add_systems(Startup, spawn_ios_ui_camera);
+            return;
+        }
         if !app.is_plugin_added::<WireframePlugin>() {
             app.add_plugins(WireframePlugin::default());
         }
@@ -47,6 +51,16 @@ impl Plugin for DevMenuPlugin {
             .add_systems(Update, hide_fp_weapon.after(crate::ui::ui_frame).after(apply_render_modes))
             .add_systems(PostUpdate, hide_fp_weapon);
     }
+}
+
+fn spawn_ios_ui_camera(mut commands: Commands) {
+    commands.spawn((
+        Camera2d,
+        Camera { order: 200, clear_color: ClearColorConfig::None, ..default() },
+        bevy::camera::visibility::RenderLayers::layer(30),
+        IsDefaultUiCamera,
+        Msaa::Off,
+    ));
 }
 
 // ---------------------------------------------------------------------------------------------

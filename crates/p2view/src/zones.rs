@@ -70,6 +70,12 @@ impl ZoneGraph {
         ZoneGraph { adj, bsp, last: None }
     }
 
+    /// Drops the level's BSP reference and cached camera zone on travel.
+    pub fn clear(&mut self) {
+        self.bsp = None;
+        self.last = None;
+    }
+
     /// Zones reachable from `z` through portals, not passing through zone 0 (the unzoned void).
     pub fn reachable(&self, z: usize) -> ZoneSet {
         if z == 0 || z > 255 {
@@ -95,7 +101,12 @@ impl ZoneGraph {
 /// Hides static actors whose zone the camera's zone cannot see. `P2VIEW_NO_ZONE_CULL` disables it.
 static NO_ZONE_CULL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("P2VIEW_NO_ZONE_CULL").is_some());
 
-pub fn zone_cull(mut graph: Option<ResMut<ZoneGraph>>, cams: Query<(&GlobalTransform, &Camera), With<Camera3d>>, mut q: Query<(&ZoneTag, &mut Visibility, Has<ActorHidden>)>, mut unhidden: RemovedComponents<ActorHidden>) {
+pub fn zone_cull(
+    mut graph: Option<ResMut<ZoneGraph>>,
+    cams: Query<(&GlobalTransform, &Camera, Option<&bevy::camera::visibility::RenderLayers>), With<Camera3d>>,
+    mut q: Query<(&ZoneTag, &mut Visibility, Has<ActorHidden>)>,
+    mut unhidden: RemovedComponents<ActorHidden>,
+) {
     let Some(g) = graph.as_mut() else { return };
     if *NO_ZONE_CULL {
         return;
@@ -105,8 +116,8 @@ pub fn zone_cull(mut graph: Option<ResMut<ZoneGraph>>, cams: Query<(&GlobalTrans
         g.last = None;
     }
     let Some(bsp) = g.bsp.clone() else { return };
-    // The main world camera: the active 3D camera with the highest order (the sky camera is -1).
-    let Some((tf, _)) = cams.iter().filter(|(_, c)| c.is_active).max_by_key(|(_, c)| c.order) else { return };
+    // The main world camera: active 3D camera on the default layer (excludes SkyCamera, FpCamera, CanvasMeshCamera).
+    let Some((tf, _, _)) = cams.iter().filter(|(_, c, l)| c.is_active && l.is_none()).min_by_key(|(_, c, _)| c.order) else { return };
     let p = tf.translation() * crate::scene::UU_PER_M;
     let zone = bsp.point_zone(Vec3::new(p.x, p.z, p.y));
     if g.last == Some(zone) {

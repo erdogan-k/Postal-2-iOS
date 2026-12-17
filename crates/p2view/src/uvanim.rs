@@ -98,7 +98,7 @@ pub fn animate_textures(
     std_q: Query<(&TexAnim, &MeshMaterial3d<StandardMaterial>)>,
     baked_q: Query<(&TexAnim, &MeshMaterial3d<crate::baked::BakedMaterial>)>,
     mut std_mats: ResMut<Assets<StandardMaterial>>,
-    mut baked_mats: ResMut<Assets<crate::baked::BakedMaterial>>,
+    mut baked_mats: Option<ResMut<Assets<crate::baked::BakedMaterial>>>,
     mut seen: Local<std::collections::HashSet<AssetId<StandardMaterial>>>,
     mut seen_b: Local<std::collections::HashSet<AssetId<crate::baked::BakedMaterial>>>,
 ) {
@@ -113,11 +113,13 @@ pub fn animate_textures(
             }
         }
     }
-    for (a, m) in &baked_q {
-        let frame = a.at(t);
-        if seen_b.insert(m.0.id()) && baked_mats.get(&m.0).is_some_and(|mat| mat.base.base_color_texture.as_ref() != Some(frame)) {
-            if let Some(mut mat) = baked_mats.get_mut(&m.0) {
-                mat.base.base_color_texture = Some(frame.clone());
+    if let Some(baked_mats) = baked_mats.as_deref_mut() {
+        for (a, m) in &baked_q {
+            let frame = a.at(t);
+            if seen_b.insert(m.0.id()) && baked_mats.get(&m.0).is_some_and(|mat| mat.base.base_color_texture.as_ref() != Some(frame)) {
+                if let Some(mut mat) = baked_mats.get_mut(&m.0) {
+                    mat.base.base_color_texture = Some(frame.clone());
+                }
             }
         }
     }
@@ -129,7 +131,7 @@ pub fn animate_uvs(
     std_q: Query<(&UvAnim, &MeshMaterial3d<StandardMaterial>)>,
     baked_q: Query<(&UvAnim, &MeshMaterial3d<crate::baked::BakedMaterial>)>,
     mut std_mats: ResMut<Assets<StandardMaterial>>,
-    mut baked_mats: ResMut<Assets<crate::baked::BakedMaterial>>,
+    mut baked_mats: Option<ResMut<Assets<crate::baked::BakedMaterial>>>,
     mut seen: Local<std::collections::HashSet<AssetId<StandardMaterial>>>,
     mut seen_b: Local<std::collections::HashSet<AssetId<crate::baked::BakedMaterial>>>,
 ) {
@@ -143,10 +145,12 @@ pub fn animate_uvs(
             }
         }
     }
-    for (a, m) in &baked_q {
-        if seen_b.insert(m.0.id()) {
-            if let Some(mut mat) = baked_mats.get_mut(&m.0) {
-                mat.base.uv_transform = a.at(t);
+    if let Some(baked_mats) = baked_mats.as_deref_mut() {
+        for (a, m) in &baked_q {
+            if seen_b.insert(m.0.id()) {
+                if let Some(mut mat) = baked_mats.get_mut(&m.0) {
+                    mat.base.uv_transform = a.at(t);
+                }
             }
         }
     }

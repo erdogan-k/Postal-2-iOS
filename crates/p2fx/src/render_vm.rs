@@ -30,7 +30,7 @@ pub struct VmFxBatch;
 
 /// (system id, sub-emitter, section) -> entity + mesh.
 #[derive(Resource, Default)]
-struct VmEntities {
+pub struct VmEntities {
     systems: HashMap<(u64, usize, usize), (Entity, Handle<Mesh>)>,
     decals: HashMap<u64, Entity>,
     last: Option<FxFrame>,
@@ -39,6 +39,24 @@ struct VmEntities {
     /// 0.05 s) never reached the screen; its first batch is shown on the next frame instead,
     /// if the system has nothing newer to draw by then (FIDELITY #9, p10 shotgun cloud).
     fresh: HashMap<(u64, usize, usize), Batch>,
+}
+
+impl VmEntities {
+    /// Despawns all tracked VM effect/decal entities and clears cached frame snapshots on travel.
+    pub fn clear(&mut self, commands: &mut Commands) {
+        for (_, (e, _)) in self.systems.drain() {
+            if let Ok(mut ec) = commands.get_entity(e) {
+                ec.despawn();
+            }
+        }
+        for (_, e) in self.decals.drain() {
+            if let Ok(mut ec) = commands.get_entity(e) {
+                ec.despawn();
+            }
+        }
+        self.last = None;
+        self.fresh.clear();
+    }
 }
 
 pub struct FxVmPlugin;

@@ -102,6 +102,13 @@ impl FxLibrary {
         Self { lib, textures: Mutex::default(), meshes: Mutex::default() }
     }
 
+    /// Evicts cached decoded particle textures, meshes, and large map/asset packages (for iOS travel).
+    pub fn clear_caches(&self) {
+        self.textures.lock().unwrap().clear();
+        self.meshes.lock().unwrap().clear();
+        self.lib.trim_large_cache(0);
+    }
+
     /// Finds a class by "Package.Class" or bare name (searching [`FX_PACKAGES`]).
     pub fn find_class(&self, name: &str) -> Option<Obj> {
         let (pkgs, leaf): (Vec<&str>, &str) = match name.split_once('.') {

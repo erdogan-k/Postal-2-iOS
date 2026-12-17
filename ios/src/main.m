@@ -1,15 +1,22 @@
+#import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <os/proc.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 #import "p2ios.h"
 
 static char g_crash_log_path[1024] = {0};
+static atomic_int g_memory_warning_flag = 0;
+
+int p2_ios_take_memory_warning(void) {
+    return atomic_exchange(&g_memory_warning_flag, 0);
+}
 
 void p2_ios_memory_mb(uint64_t *used_mb, uint64_t *avail_mb) {
     uint64_t used = 0;
@@ -66,13 +73,29 @@ static void p2_exception_handler(NSException *ex) {
     }
 }
 
+static void p2_configure_audio_session(void) {
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryPlayback
+             withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                   error:nil];
+    [session setActive:YES error:nil];
+}
+
 static void p2_install_crash_handlers(void) {
+    signal(SIGPIPE, SIG_IGN);
+    p2_configure_audio_session();
     NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *docs = paths.firstObject;
     if (docs) {
         NSString *logPath = [docs stringByAppendingPathComponent:@"game_log.txt"];
         strncpy(g_crash_log_path, logPath.UTF8String, sizeof(g_crash_log_path) - 1);
         NSString *stderrPath = [docs stringByAppendingPathComponent:@"stderr_log.txt"];
+        NSString *prevStderrPath = [docs stringByAppendingPathComponent:@"stderr_log_prev.txt"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if ([fm fileExistsAtPath:stderrPath]) {
+            [fm removeItemAtPath:prevStderrPath error:nil];
+            [fm moveItemAtPath:stderrPath toPath:prevStderrPath error:nil];
+        }
         freopen(stderrPath.UTF8String, "w", stderr);
         setvbuf(stderr, NULL, _IOLBF, 0);
         dup2(fileno(stderr), STDOUT_FILENO);
@@ -88,6 +111,7 @@ static void p2_install_crash_handlers(void) {
                                                        queue:nil
                                                   usingBlock:^(NSNotification * _Nonnull note) {
         (void)note;
+        atomic_store(&g_memory_warning_flag, 1);
         uint64_t used = 0, avail = 0;
         p2_ios_memory_mb(&used, &avail);
         char buf[128];

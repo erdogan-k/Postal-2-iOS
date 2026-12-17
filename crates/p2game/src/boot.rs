@@ -271,7 +271,11 @@ impl Game {
             }
             crate::subtitles::deliver_pending(vm);
             vm.cleanup_destroyed();
-            self.host.times.borrow_mut().script += t0.elapsed().as_secs_f64();
+            {
+                let mut t = self.host.times.borrow_mut();
+                t.script += t0.elapsed().as_secs_f64();
+                t.frames += 1;
+            }
             return;
         }
         self.world.vm.tick_world(dt);
@@ -333,19 +337,35 @@ impl Game {
         self.portal = portal.to_string();
         let stem = std::path::Path::new(map).file_stem().and_then(|s| s.to_str()).unwrap_or(map).to_string();
         let t0 = std::time::Instant::now();
-        let Some(pkg) = self.world.files.path(&stem).and_then(|p| upkg::Package::open(p).ok()) else { return false };
-        boot_lap(t0, "travel: package opened");
+        let Some(map_path) = self.world.files.path(&stem).cloned() else { return false };
+        if !map_path.is_file() {
+            return false;
+        }
         // The local player's pawn and inventory travel with them (GameState, errand items, money).
         let carry = crate::travel::capture(&self.world.vm, self.player_controller);
+        // Drop old level's objects and subsystem caches BEFORE opening the new map so both maps
+        // and collision BVHs never overlap at peak RAM on mobile devices.
         let vm = &mut self.world.vm;
         // Keeps class-default subobjects (created lazily, possibly during the level) valid.
         vm.truncate_objects(self.level.base_objects);
         vm.actors.clear();
         vm.level = None;
         vm.log.clear();
+        if cfg!(target_os = "ios") {
+            crate::physics::clear_current();
+            crate::audio::clear_level_caches();
+            crate::fx_glue::clear_level_caches();
+            crate::cinema::clear_level_caches();
+            self.host.clear_level_caches();
+            self.host.lib.trim_large_cache(0);
+        }
         boot_lap(t0, "travel: old level dropped");
+        let Ok(pkg) = upkg::Package::open(&map_path) else { return false };
+        boot_lap(t0, "travel: package opened");
         let pkg = std::sync::Arc::new(pkg);
-        crate::physics::prefetch(self.world.library(), pkg.clone());
+        if !cfg!(target_os = "ios") {
+            crate::physics::prefetch(self.world.library(), pkg.clone());
+        }
         self.level = self.world.load_level(pkg);
         boot_lap(t0, "travel: level instantiated");
         let game_opt = url_option(options, "Game");

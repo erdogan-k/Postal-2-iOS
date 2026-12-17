@@ -65,6 +65,16 @@ pub fn cinema() -> Option<Rc<Cinema>> {
     CINEMA.with(|c| c.borrow().clone())
 }
 
+/// Drops the current level's Matinee scene players and movie object references on travel.
+pub fn clear_level_caches() {
+    if let Some(c) = cinema() {
+        c.scenes.borrow_mut().clear();
+        c.movie_objects.borrow_mut().clear();
+        c.movie_textures.borrow_mut().clear();
+        *c.view.borrow_mut() = None;
+    }
+}
+
 pub fn install(game_dir: PathBuf) -> Rc<Cinema> {
     let c = Rc::new(Cinema {
         game_dir,

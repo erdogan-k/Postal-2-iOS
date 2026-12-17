@@ -157,6 +157,7 @@ pub(crate) fn initial_window(vm: &mut Vm, title: String) -> Window {
         w.recognize_rotation_gesture = false;
         w.prefers_home_indicator_hidden = true;
         w.prefers_status_bar_hidden = true;
+        v.mode = Mode::Borderless;
         v.dirty = false;
     }
     #[cfg(not(target_os = "ios"))]
@@ -560,6 +561,13 @@ fn apply(
     }
     let Ok(mut win) = windows.single_mut() else { return };
     println!("video: apply {}x{} {:?} vsync {} grade {} (window {}x{} scale {})", v.width, v.height, v.mode, v.vsync, Grade::of(&v).is_some(), win.physical_width(), win.physical_height(), win.scale_factor());
+    if cfg!(target_os = "ios") {
+        let p = present(v.vsync);
+        if win.present_mode != p {
+            win.present_mode = p;
+        }
+        return;
+    }
     let mode = match v.mode {
         Mode::Windowed => WindowMode::Windowed,
         Mode::Borderless => WindowMode::BorderlessFullscreen(MonitorSelection::Current),

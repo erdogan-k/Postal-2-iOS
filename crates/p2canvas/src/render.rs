@@ -194,13 +194,21 @@ pub struct CanvasCamera;
 struct CanvasBatch;
 
 #[derive(Default, Resource)]
-struct RenderCache {
+pub struct RenderCache {
     images: HashMap<(String, usize, bool), Option<Handle<Image>>>,
     materials: HashMap<(String, usize, u8, bool), (Handle<CanvasMaterial>, bool)>,
     pool: Vec<(Entity, Handle<Mesh>)>,
     /// Diagnostics: last frame's batch and quad counts.
     pub batches: usize,
     pub quads: usize,
+}
+
+impl RenderCache {
+    /// Drops cached GPU UI images and materials (rebuilt lazily for whatever is drawn next).
+    pub fn clear(&mut self) {
+        self.images.clear();
+        self.materials.clear();
+    }
 }
 
 /// Last frame's batch statistics.
@@ -244,12 +252,15 @@ fn spawn_camera(mut commands: Commands, clear: Res<CanvasClear>, existing: Query
         Some(c) => ClearColorConfig::Custom(c),
         None => ClearColorConfig::None,
     };
-    commands.spawn((
+    let mut e = commands.spawn((
         Camera2d,
         Camera { order: 100, clear_color, ..default() },
         Projection::Orthographic(OrthographicProjection { scaling_mode: ScalingMode::Fixed { width: 640.0, height: 480.0 }, ..OrthographicProjection::default_2d() }),
         CanvasCamera,
     ));
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        e.insert(Msaa::Off);
+    }
 }
 
 fn begin_frame(time: Res<Time>, windows: Query<&Window, With<PrimaryWindow>>, mut hud: ResMut<HudCanvas>, mut cams: Query<&mut Projection, With<CanvasCamera>>) {
@@ -268,11 +279,26 @@ fn linear(c: [u8; 4]) -> [f32; 4] {
 
 fn make_image(lib_tex: &Obj, nearest: bool) -> Option<Image> {
     let tex = read_texture(&lib_tex.pkg, lib_tex.export).ok()?;
-    let (w, h) = (tex.mips.first()?.width, tex.mips.first()?.height);
+    if tex.mips.is_empty() {
+        return None;
+    }
+    // On iOS, cap 2D UI textures to 512px (selecting a lower mip when present) and upload a
+    // single mip level: 2D HUD/menu/map quads don't need full mip pyramids, cutting UI VRAM by ~60-80%.
+    let start_level = if cfg!(target_os = "ios") {
+        let mut lvl = 0usize;
+        while lvl + 1 < tex.mips.len() && (tex.mips[lvl].width > 512 || tex.mips[lvl].height > 512) {
+            lvl += 1;
+        }
+        lvl
+    } else {
+        0
+    };
+    let (w, h) = (tex.mips[start_level].width, tex.mips[start_level].height);
     let mut data = Vec::new();
     let mut levels = 0u32;
     let (mut ew, mut eh) = (w, h);
-    for level in 0..tex.mips.len() {
+    let end_level = if cfg!(target_os = "ios") { start_level + 1 } else { tex.mips.len() };
+    for level in start_level..end_level {
         let m = &tex.mips[level];
         if m.width != ew || m.height != eh {
             break;

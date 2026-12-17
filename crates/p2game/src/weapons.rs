@@ -596,32 +596,54 @@ fn canvas_meshes(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let st = &mut *st;
+    if sim.travelling {
+        for (_, (_, es)) in st.shown.drain() {
+            for e in es {
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.despawn();
+                }
+            }
+        }
+        st.meshes.despawn_all(&mut commands);
+        st.draws.clear();
+        if let Ok((_, _, mut cam)) = cams.single_mut() {
+            cam.is_active = false;
+        }
+        return;
+    }
     let vm = &sim.game.world.vm;
     let level_key = sim.game.level_serial as usize;
     if st.level_key != level_key {
         for (_, (_, es)) in st.shown.drain() {
             for e in es {
-                commands.entity(e).despawn();
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.despawn();
+                }
             }
+        }
+        if cfg!(target_os = "ios") {
+            st.meshes.despawn_all(&mut commands);
         }
         st.level_key = level_key;
         st.draws.clear();
     }
     if st.camera.is_none() {
-        let e = commands
-            .spawn((
-                Camera3d::default(),
-                Camera { order: 110, clear_color: ClearColorConfig::None, is_active: false, ..default() },
-                Projection::Perspective(PerspectiveProjection { fov: 60f32.to_radians(), near: 0.02, far: 100.0, ..default() }),
-                Transform::IDENTITY,
-                RenderLayers::layer(CANVAS_MESH_LAYER),
-                // Canvas props are unlit in UE2's DrawActor of the map screen: full ambient.
-                AmbientLight { color: Color::WHITE, brightness: 4000.0, affects_lightmapped_meshes: true },
-                bevy::core_pipeline::tonemapping::Tonemapping::None,
-                CanvasMeshCamera,
-            ))
-            .id();
-        st.camera = Some(e);
+        let mut cam_ent = commands.spawn((
+            Camera3d::default(),
+            Camera { order: 110, clear_color: ClearColorConfig::None, is_active: false, ..default() },
+            Projection::Perspective(PerspectiveProjection { fov: 60f32.to_radians(), near: 0.02, far: 100.0, ..default() }),
+            Transform::IDENTITY,
+            RenderLayers::layer(CANVAS_MESH_LAYER),
+            // Canvas props are unlit in UE2's DrawActor of the map screen: full ambient.
+            AmbientLight { color: Color::WHITE, brightness: 4000.0, affects_lightmapped_meshes: true },
+            bevy::core_pipeline::tonemapping::Tonemapping::None,
+            p2view::outdoor::overlay_cluster_config(),
+            CanvasMeshCamera,
+        ));
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            cam_ent.insert(Msaa::Off);
+        }
+        st.camera = Some(cam_ent.id());
         return;
     }
     let Ok((mut cam_tf, mut proj, mut cam)) = cams.single_mut() else { return };
@@ -814,6 +836,19 @@ fn fp_weapon(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut canvas: ResMut<CanvasMeshes>,
 ) {
+    if sim.travelling {
+        natives::with_context(|ctx| ctx.actor_draws.clear());
+        for (_, r) in st.rigs.drain() {
+            if let Ok(mut ec) = commands.get_entity(r.root) {
+                ec.despawn();
+            }
+        }
+        st.failed.clear();
+        if let Ok((_, _, mut cam)) = cams.single_mut() {
+            cam.is_active = false;
+        }
+        return;
+    }
     let draws: Vec<ActorDraw> = natives::with_context(|ctx| std::mem::take(&mut ctx.actor_draws));
     // Static mesh DrawActors (MapScreen arrow and trail, NewsScreen paper) go to canvas_meshes,
     // which draws them above the canvas.
@@ -836,7 +871,9 @@ fn fp_weapon(
     let level_key = sim.game.level_serial as usize;
     let draws = if st.level_key != level_key {
         for (_, r) in st.rigs.drain() {
-            commands.entity(r.root).despawn();
+            if let Ok(mut ec) = commands.get_entity(r.root) {
+                ec.despawn();
+            }
         }
         st.failed.clear();
         st.level_key = level_key;
@@ -847,10 +884,10 @@ fn fp_weapon(
 
     // Overlay camera (spawned once).
     if cams.is_empty() {
-        commands.spawn((
+        let mut cam_ent = commands.spawn((
             Camera3d::default(),
             // Above the world (0) and sky (-1), below the 2D canvas (100); no colour clear, fresh depth.
-            Camera { order: 50, clear_color: ClearColorConfig::None, ..default() },
+            Camera { order: 50, clear_color: ClearColorConfig::None, is_active: false, ..default() },
             Projection::Perspective(PerspectiveProjection { fov: 60f32.to_radians(), near: 0.02, far: 100.0, ..default() }),
             Transform::IDENTITY,
             RenderLayers::layer(FP_LAYER),
@@ -862,6 +899,9 @@ fn fp_weapon(
             // No point/spot lights on this layer: one light cluster (P2VIEW_OVERLAY_CLUSTERS=grid restores Bevy's default grid).
             p2view::outdoor::overlay_cluster_config(),
         ));
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            cam_ent.insert(Msaa::Off);
+        }
         commands.spawn((
             DirectionalLight { illuminance: fp_key(), shadow_maps_enabled: false, ..default() },
             Transform::from_xyz(0.0, 0.0, 0.0).looking_to(Vec3::new(-0.3, -0.6, -1.0), Vec3::Y),

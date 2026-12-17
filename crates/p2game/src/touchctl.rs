@@ -289,8 +289,25 @@ pub(crate) fn frame(
         if menu && (f.last - f.start).length() <= TAP_SLOP_PX && f.age <= TAP_MAX_SECS {
             let pos = (f.last.x * scale, f.last.y * scale);
             out.mouse = Some(pos);
+            // Flush any previous tap that already pressed before starting a new one.
+            if let Some(prev) = ctl.pending_tap.take() {
+                if prev.frame >= 1 {
+                    out.events.push(ev(Key::LEFT_MOUSE, KeyAction::Release, 0.0));
+                }
+            }
             // Queue Press on frame +1 and Release on frame +3 so UWindow updates MouseWindow first.
             ctl.pending_tap = Some(PendingTap { pos, frame: 0 });
+        }
+    }
+    // System-canceled touches (Control Center, edge swipes, alerts): release held inputs without tapping.
+    let canceled: Vec<u64> = touches.iter_just_canceled().map(|t| t.id()).collect();
+    for id in canceled {
+        let Some(f) = ctl.fingers.remove(&id) else { continue };
+        if let Some(k) = f.key {
+            out.events.push(ev(k, KeyAction::Release, 0.0));
+        }
+        for (_, k) in f.held {
+            out.events.push(ev(k, KeyAction::Release, 0.0));
         }
     }
     out

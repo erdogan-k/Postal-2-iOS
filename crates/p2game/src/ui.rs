@@ -75,6 +75,7 @@ pub(crate) fn install(app: &mut App, sim: &mut Sim, game_root: &std::path::Path)
                 ..Default::default()
             },
             bevy::camera::visibility::RenderLayers::layer(31),
+            Msaa::Off,
         ));
     }
 }
@@ -121,6 +122,9 @@ pub(crate) fn ui_frame(
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
+    if sim.travelling {
+        return;
+    }
     let Ok(mut win) = windows.single_mut() else { return };
     let _t = crate::window::SysTimer::new("ui_frame");
     let (w, h) = (win.physical_width().max(1) as i32, win.physical_height().max(1) as i32);

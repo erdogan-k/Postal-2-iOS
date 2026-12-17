@@ -155,25 +155,55 @@ pub struct MaterialDb {
     pub lib: Arc<Library>,
     cache: Mutex<HashMap<(String, usize), Option<Arc<Material>>>>,
     sizes: Mutex<HashMap<(String, usize), (i32, i32)>>,
+    /// Cached (lower_full_path, lower_class) -> (pkg_name, export_idx) without pinning Arc<Package>.
+    path_index: Mutex<HashMap<(String, Option<String>), Option<(String, usize)>>>,
+    /// Cached lower_full_path -> (USize, VSize) so USize/VSize queries need zero package opens.
+    path_sizes: Mutex<HashMap<String, Option<(i32, i32)>>>,
 }
 
 impl MaterialDb {
     pub fn new(lib: Arc<Library>) -> Self {
-        Self { lib, cache: Mutex::new(HashMap::new()), sizes: Mutex::new(HashMap::new()) }
+        Self {
+            lib,
+            cache: Mutex::new(HashMap::new()),
+            sizes: Mutex::new(HashMap::new()),
+            path_index: Mutex::new(HashMap::new()),
+            path_sizes: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Cached `(USize, VSize)` by dotted resource path without reopening packages on repeat queries.
+    pub fn path_size(&self, full: &str) -> Option<(i32, i32)> {
+        let key = full.to_ascii_lowercase();
+        if let Some(&hit) = self.path_sizes.lock().unwrap().get(&key) {
+            return hit;
+        }
+        let res = self.find(full, None).map(|obj| self.size(&obj));
+        self.path_sizes.lock().unwrap().insert(key, res);
+        res
     }
 
     /// Finds an object by dotted name: "Package.Name" or "Package.Group.Name" (class optional).
     /// When the exact group chain does not match, any export of that name in the package is
     /// accepted (script often names objects without their group, e.g. `P2Fonts.Plain24`).
     pub fn find(&self, full: &str, class: Option<&str>) -> Option<Obj> {
-        self.find_exact(full, class).or_else(|| {
+        let key = (full.to_ascii_lowercase(), class.map(|c| c.to_ascii_lowercase()));
+        if let Some(hit) = self.path_index.lock().unwrap().get(&key).cloned() {
+            let (pkg_name, export) = hit?;
+            let pkg = self.lib.package(&pkg_name)?;
+            return Some(Obj { pkg, export });
+        }
+        let found = self.find_exact(full, class).or_else(|| {
             let (pkg, rest) = full.split_once('.')?;
             let leaf = rest.rsplit('.').next()?;
             let p = self.lib.package(pkg)?;
             let export = (0..p.exports.len())
                 .find(|&i| p.name(p.exports[i].name).eq_ignore_ascii_case(leaf) && class.is_none_or(|c| p.export_class(i).eq_ignore_ascii_case(c)) && !p.export_class(i).eq_ignore_ascii_case("Package"))?;
             Some(Obj { pkg: p, export })
-        })
+        });
+        let cached = found.as_ref().map(|o| (o.pkg.name.clone(), o.export));
+        self.path_index.lock().unwrap().insert(key, cached);
+        found
     }
 
     fn find_exact(&self, full: &str, class: Option<&str>) -> Option<Obj> {

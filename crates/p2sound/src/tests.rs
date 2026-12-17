@@ -7,12 +7,13 @@ const RATE: u32 = 22050;
 
 /// A constant (DC) mono sound: makes gains directly measurable in the output.
 fn dc(frames: usize, level: f32) -> Arc<SoundData> {
-    Arc::new(SoundData { name: "dc".into(), sample_rate: RATE, channels: 1, samples: vec![level; frames], loop_frames: None })
+    let s = (level * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+    Arc::new(SoundData { name: "dc".into(), sample_rate: RATE, channels: 1, samples: vec![s; frames], loop_frames: None })
 }
 
 fn sine(freq: f32, secs: f32) -> Arc<SoundData> {
     let n = (RATE as f32 * secs) as usize;
-    let samples = (0..n).map(|i| (i as f32 / RATE as f32 * freq * std::f32::consts::TAU).sin() * 0.5).collect();
+    let samples = (0..n).map(|i| ((i as f32 / RATE as f32 * freq * std::f32::consts::TAU).sin() * 0.5 * 32768.0).round().clamp(-32768.0, 32767.0) as i16).collect();
     Arc::new(SoundData { name: format!("sine{freq}"), sample_rate: RATE, channels: 1, samples, loop_frames: None })
 }
 
@@ -137,7 +138,7 @@ fn pitch_resamples() {
     e.render(&mut b);
     assert!(!e.is_playing(v));
     // 44.1k source at 22.05k output advances 2 source frames per output frame.
-    let hi = Arc::new(SoundData { name: "hi".into(), sample_rate: RATE * 2, channels: 1, samples: vec![0.1; 1000], loop_frames: None });
+    let hi = Arc::new(SoundData { name: "hi".into(), sample_rate: RATE * 2, channels: 1, samples: vec![3277; 1000], loop_frames: None });
     let v = e.play_sound(None, &hi, PlayParams::default()).unwrap();
     let mut b = vec![0.0; 2 * 501];
     e.render(&mut b);

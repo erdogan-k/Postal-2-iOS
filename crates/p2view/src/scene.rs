@@ -715,23 +715,27 @@ pub fn build_scene(lib: &Library, map: &Arc<Package>, opts: &Options) -> upkg::R
         // Streams whose alpha is zero everywhere were never computed by the editor: ignore them.
         // (Checked: such streams are all-black RGB too, smi_stats; keeping them darkens night
         // statics far below the original, which lights them dynamically.)
-        let light = match props.object("StaticMeshInstance") {
-            Some(ObjRef::Export(e)) if props.bool("bUnlit") != Some(true) => upkg::staticmesh::read_instance_colors(map, e)
-                .ok()
-                // Maps saved without built BSP lightmaps (dataless atlases, rebuilt at load: MilitaryBase,
-                // HomeAtNight) also carry stale StaticMeshInstance colours: the MilitaryBase cell beds
-                // drew at 19,21,23 vs orig 30,33,36, relit 29,33,36 (FIDELITY #52).
-                // P2VIEW_SMI_STALE_KEEP=1 = use the saved colours there too.
-                .and_then(|c| if c.iter().any(|v| v[3] != 0) && std::env::var_os("P2VIEW_SMI_FORCE_RELIGHT").is_none() && !(stale_smi && std::env::var_os("P2VIEW_SMI_STALE_KEEP").is_none()) { Some(c) } else { instance_static_light(map, e, &sm_obj, lin, Vec3::from(loc), &mut light_cache) })
-                .map(Arc::new),
-            // No StaticMeshInstance (movers/doors, non-static decorations): UE2 lights the actor
-            // per actor, zone ambient + AmbientGlow + the lights that reach its location
-            // (bSpecialLit: only bSpecialLit lights). Bevy's dynamic lights ignored the glow and
-            // special-lit flag (slaughterhouse freezer door 73 vs orig 134, MilitaryBase3 door 58 vs 28).
-            None if props.bool("bUnlit") != Some(true) && std::env::var_os("P2VIEW_ACTOR_DYNAMIC").is_none() => {
-actor_static_light(&sm_obj, lin, Vec3::from(loc), props.bool("bSpecialLit") == Some(true), model.as_ref(), bsp.as_deref(), &mut light_cache, map).map(Arc::new)
+        let light = if cfg!(target_os = "ios") {
+            None
+        } else {
+            match props.object("StaticMeshInstance") {
+                Some(ObjRef::Export(e)) if props.bool("bUnlit") != Some(true) => upkg::staticmesh::read_instance_colors(map, e)
+                    .ok()
+                    // Maps saved without built BSP lightmaps (dataless atlases, rebuilt at load: MilitaryBase,
+                    // HomeAtNight) also carry stale StaticMeshInstance colours: the MilitaryBase cell beds
+                    // drew at 19,21,23 vs orig 30,33,36, relit 29,33,36 (FIDELITY #52).
+                    // P2VIEW_SMI_STALE_KEEP=1 = use the saved colours there too.
+                    .and_then(|c| if c.iter().any(|v| v[3] != 0) && std::env::var_os("P2VIEW_SMI_FORCE_RELIGHT").is_none() && !(stale_smi && std::env::var_os("P2VIEW_SMI_STALE_KEEP").is_none()) { Some(c) } else { instance_static_light(map, e, &sm_obj, lin, Vec3::from(loc), &mut light_cache) })
+                    .map(Arc::new),
+                // No StaticMeshInstance (movers/doors, non-static decorations): UE2 lights the actor
+                // per actor, zone ambient + AmbientGlow + the lights that reach its location
+                // (bSpecialLit: only bSpecialLit lights). Bevy's dynamic lights ignored the glow and
+                // special-lit flag (slaughterhouse freezer door 73 vs orig 134, MilitaryBase3 door 58 vs 28).
+                None if props.bool("bUnlit") != Some(true) && std::env::var_os("P2VIEW_ACTOR_DYNAMIC").is_none() => {
+                    actor_static_light(&sm_obj, lin, Vec3::from(loc), props.bool("bSpecialLit") == Some(true), model.as_ref(), bsp.as_deref(), &mut light_cache, map).map(Arc::new)
+                }
+                _ => None,
             }
-            _ => None,
         };
         if light.is_some() {
             b.stats.baked_actors += 1;
@@ -851,7 +855,9 @@ actor_static_light(&sm_obj, lin, Vec3::from(loc), props.bool("bSpecialLit") == S
                 b.stats.terrains += 1;
                 b.stats.terrain_tris += layers.iter().map(|l| l.mesh.indices.len() / 3).sum::<usize>();
                 terrain.extend(layers);
-                deco.extend(crate::outdoor::build_deco(&mut b, map, &t, terrain_clip.as_ref()));
+                if !cfg!(target_os = "ios") {
+                    deco.extend(crate::outdoor::build_deco(&mut b, map, &t, terrain_clip.as_ref()));
+                }
             }
             Err(e) => eprintln!("terrain {} failed: {e}", map.name(map.exports[ti].name)),
         }
@@ -944,39 +950,46 @@ actor_static_light(&sm_obj, lin, Vec3::from(loc), props.bool("bSpecialLit") == S
     world.sort_by_key(|m| (m.material, m.lightmap));
     b.stats.lightmapped_polys = world.iter().filter(|m| m.lightmap.is_some()).map(|m| m.indices.len() / 3).sum();
     // Lightmap atlases (stored DXT1 in these maps), decoded in parallel.
-    let mut lightmaps: Vec<LightmapData> = model
-        .as_ref()
-        .map(|m| {
-            m.light_map_textures
-                .par_iter()
-                .map(|t| {
-                    let fmt = TexFormat::from_byte(t.format);
-                    if std::env::var_os("P2VIEW_LM_DEBUG").is_some() {
-                        eprintln!("lightmap atlas {}x{} format {} ({fmt:?}) mips {}", t.width, t.height, t.format, t.mips.len());
-                    }
-                    // Some maps (mpdgt-monsoon) carry atlas headers with nonsense dimensions; a
-                    // grey fill of that size was gigabytes and took 10+ s to build and upload.
-                    // Real atlases are at most 1024 square, so anything past 4096 is mid-gray 1x1.
-                    // Atlases saved without texel data (MilitaryBase, homeatnight, the movie maps: both
-                    // mips empty, header garbage) are built at runtime by UE2 from the lights
-                    // (FLightMap::GetTextureData); rebuilt below from the saved light visibility.
-                    // A black 1x1 marks them unusable (spawn lights those surfaces dynamically) if
-                    // the rebuild is disabled (P2VIEW_LM_REBUILD=0).
-                    if t.width == 0 || t.height == 0 || t.width > 4096 || t.height > 4096 || t.mips.is_empty() {
-                        return LightmapData { width: 1, height: 1, rgba: vec![0, 0, 0, 255] };
-                    }
-                    let rgba = t
-                        .mips
-                        .first()
-                        .and_then(|d| upkg::texture::decode_raw(fmt, d, t.width, t.height).ok())
-                        .unwrap_or_else(|| vec![128; (t.width.max(1) * t.height.max(1) * 4) as usize]);
-                    LightmapData { width: t.width.max(1), height: t.height.max(1), rgba }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    if let Some(m) = model.as_ref().filter(|_| std::env::var("P2VIEW_LM_REBUILD").as_deref() != Ok("0")) {
-        rebuild_dataless_lightmaps(map, m, &mut lightmaps);
+    // On iOS `baked` is false, so skip decoding/rebuilding 20+ MB of lightmaps that spawn discards.
+    let mut lightmaps: Vec<LightmapData> = if cfg!(target_os = "ios") {
+        Vec::new()
+    } else {
+        model
+            .as_ref()
+            .map(|m| {
+                m.light_map_textures
+                    .par_iter()
+                    .map(|t| {
+                        let fmt = TexFormat::from_byte(t.format);
+                        if std::env::var_os("P2VIEW_LM_DEBUG").is_some() {
+                            eprintln!("lightmap atlas {}x{} format {} ({fmt:?}) mips {}", t.width, t.height, t.format, t.mips.len());
+                        }
+                        // Some maps (mpdgt-monsoon) carry atlas headers with nonsense dimensions; a
+                        // grey fill of that size was gigabytes and took 10+ s to build and upload.
+                        // Real atlases are at most 1024 square, so anything past 4096 is mid-gray 1x1.
+                        // Atlases saved without texel data (MilitaryBase, homeatnight, the movie maps: both
+                        // mips empty, header garbage) are built at runtime by UE2 from the lights
+                        // (FLightMap::GetTextureData); rebuilt below from the saved light visibility.
+                        // A black 1x1 marks them unusable (spawn lights those surfaces dynamically) if
+                        // the rebuild is disabled (P2VIEW_LM_REBUILD=0).
+                        if t.width == 0 || t.height == 0 || t.width > 4096 || t.height > 4096 || t.mips.is_empty() {
+                            return LightmapData { width: 1, height: 1, rgba: vec![0, 0, 0, 255] };
+                        }
+                        let rgba = t
+                            .mips
+                            .first()
+                            .and_then(|d| upkg::texture::decode_raw(fmt, d, t.width, t.height).ok())
+                            .unwrap_or_else(|| vec![128; (t.width.max(1) * t.height.max(1) * 4) as usize]);
+                        LightmapData { width: t.width.max(1), height: t.height.max(1), rgba }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    if !cfg!(target_os = "ios") {
+        if let Some(m) = model.as_ref().filter(|_| std::env::var("P2VIEW_LM_REBUILD").as_deref() != Ok("0")) {
+            rebuild_dataless_lightmaps(map, m, &mut lightmaps);
+        }
     }
     b.stats.lightmaps = lightmaps.len();
     let sky = sky_origin.map(|origin| {

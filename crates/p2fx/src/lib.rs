@@ -332,6 +332,12 @@ pub struct FxAssets {
 }
 
 impl FxAssets {
+    /// Drops cached GPU particle images and materials so Metal can reclaim VRAM between levels.
+    pub fn clear(&mut self) {
+        self.images.clear();
+        self.materials.clear();
+    }
+
     fn image(&mut self, images: &mut Assets<Image>, tex: &Arc<TexData>, repeat: bool) -> Handle<Image> {
         let key = (Arc::as_ptr(tex) as usize, repeat);
         self.images

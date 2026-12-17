@@ -44,6 +44,91 @@ pub struct Export {
     pub offset: usize,
 }
 
+/// Backing storage for a package's raw bytes.
+/// On 64-bit Unix (including iOS), `Package::open` uses a read-only `MAP_PRIVATE` file mapping so
+/// clean file-backed pages are not charged to iOS Jetsam `phys_footprint` and open instantaneously.
+pub enum PackageData {
+    Owned(Vec<u8>),
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    Mmap { ptr: *const u8, len: usize },
+}
+
+// SAFETY: `Mmap` is a read-only (`PROT_READ`) mapping that is immutable until `Drop`.
+unsafe impl Send for PackageData {}
+unsafe impl Sync for PackageData {}
+
+impl PackageData {
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    fn map_file(path: &Path) -> std::io::Result<Self> {
+        use std::os::unix::io::AsRawFd;
+        unsafe extern "C" {
+            fn mmap(addr: *mut std::ffi::c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut std::ffi::c_void;
+        }
+        const PROT_READ: i32 = 0x01;
+        const MAP_PRIVATE: i32 = 0x02;
+        let file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len() as usize;
+        if len == 0 {
+            return Ok(Self::Owned(Vec::new()));
+        }
+        // SAFETY: `fd` is an open file descriptor, `len > 0`, `offset = 0`, read-only private map.
+        let ptr = unsafe { mmap(std::ptr::null_mut(), len, PROT_READ, MAP_PRIVATE, file.as_raw_fd(), 0) };
+        let map_failed = (-1isize) as *mut std::ffi::c_void;
+        if ptr == map_failed || ptr.is_null() {
+            return Ok(Self::Owned(std::fs::read(path)?));
+        }
+        // `file` drops here and closes the fd; POSIX keeps the mapping valid until `munmap`.
+        Ok(Self::Mmap { ptr: ptr as *const u8, len })
+    }
+}
+
+impl Drop for PackageData {
+    fn drop(&mut self) {
+        #[cfg(all(unix, target_pointer_width = "64"))]
+        if let PackageData::Mmap { ptr, len } = *self {
+            unsafe extern "C" {
+                fn munmap(addr: *mut std::ffi::c_void, len: usize) -> i32;
+            }
+            if len > 0 && !ptr.is_null() {
+                // SAFETY: `ptr` and `len` came from a successful `mmap` call in `map_file`.
+                unsafe {
+                    munmap(ptr as *mut std::ffi::c_void, len);
+                }
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for PackageData {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(v) => v.as_slice(),
+            #[cfg(all(unix, target_pointer_width = "64"))]
+            Self::Mmap { ptr, len } => {
+                if *len == 0 {
+                    &[]
+                } else {
+                    // SAFETY: `ptr` is a valid read-only mapping of `len` bytes for `&self`.
+                    unsafe { std::slice::from_raw_parts(*ptr, *len) }
+                }
+            }
+        }
+    }
+}
+
+impl AsRef<[u8]> for PackageData {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+impl From<Vec<u8>> for PackageData {
+    fn from(v: Vec<u8>) -> Self {
+        Self::Owned(v)
+    }
+}
+
 pub struct Package {
     pub path: PathBuf,
     /// Lower-case file stem, e.g. "timb_mesh"; used as the package name for import resolution.
@@ -54,18 +139,22 @@ pub struct Package {
     pub names: Vec<String>,
     pub imports: Vec<Import>,
     pub exports: Vec<Export>,
-    pub data: Vec<u8>,
+    pub data: PackageData,
 }
 
 impl Package {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let data = std::fs::read(path).map_err(|e| Error::Io(path.to_path_buf(), e))?;
+        #[cfg(all(unix, target_pointer_width = "64"))]
+        let data = PackageData::map_file(path).map_err(|e| Error::Io(path.to_path_buf(), e))?;
+        #[cfg(not(all(unix, target_pointer_width = "64")))]
+        let data = PackageData::Owned(std::fs::read(path).map_err(|e| Error::Io(path.to_path_buf(), e))?);
         let name = path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
         Self::parse(path.to_path_buf(), name, data)
     }
 
-    pub fn parse(path: PathBuf, name: String, data: Vec<u8>) -> Result<Self> {
+    pub fn parse(path: PathBuf, name: String, data: impl Into<PackageData>) -> Result<Self> {
+        let data = data.into();
         let mut r = Reader::new(&data);
         if data.len() < 36 {
             return Err(Error::NotAPackage(0));
@@ -203,5 +292,26 @@ impl Package {
 
     pub fn exports_of_class<'s>(&'s self, class: &'s str) -> impl Iterator<Item = usize> + 's {
         (0..self.exports.len()).filter(move |&i| self.export_class(i).eq_ignore_ascii_case(class))
+    }
+}
+
+#[cfg(all(test, unix, target_pointer_width = "64"))]
+mod mmap_tests {
+    use super::*;
+
+    #[test]
+    fn mmap_reads_file_and_handles_empty() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("upkg_mmap_test_{}.bin", std::process::id()));
+        let payload: Vec<u8> = (0u8..=255).cycle().take(8192).collect();
+        std::fs::write(&path, &payload).unwrap();
+        let mapped = PackageData::map_file(&path).unwrap();
+        assert_eq!(&*mapped, payload.as_slice());
+        drop(mapped);
+
+        std::fs::write(&path, b"").unwrap();
+        let empty = PackageData::map_file(&path).unwrap();
+        assert!(empty.is_empty());
+        let _ = std::fs::remove_file(&path);
     }
 }

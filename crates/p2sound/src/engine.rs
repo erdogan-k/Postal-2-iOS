@@ -37,13 +37,13 @@ impl SoundSlot {
     }
 }
 
-/// Decoded audio ready for mixing (mono or stereo f32).
+/// Decoded audio ready for mixing (mono or stereo i16 PCM; converted to f32 during mixing to halve RAM).
 #[derive(Debug)]
 pub struct SoundData {
     pub name: String,
     pub sample_rate: u32,
     pub channels: u16,
-    pub samples: Vec<f32>,
+    pub samples: Vec<i16>,
     /// Loop region in frames (start, end inclusive) from the file's `smpl` chunk.
     pub loop_frames: Option<(u32, u32)>,
 }
@@ -73,19 +73,20 @@ impl SoundData {
             return 0.0;
         }
         let c = c.min(ch - 1);
-        let a = self.samples[i * ch + c];
-        let b = if i + 1 < n { self.samples[(i + 1) * ch + c] } else { a };
+        const INV: f32 = 1.0 / 32768.0;
+        let a = self.samples[i * ch + c] as f32 * INV;
+        let b = if i + 1 < n { self.samples[(i + 1) * ch + c] as f32 * INV } else { a };
         a + (b - a) * f
     }
 }
 
-fn to_stereo_or_mono(pcm: &upkg::sound::Pcm) -> Vec<f32> {
+fn to_stereo_or_mono(pcm: &upkg::sound::Pcm) -> Vec<i16> {
     let ch = pcm.channels.max(1) as usize;
     if ch <= 2 {
-        return pcm.samples.iter().map(|&s| s as f32 / 32768.0).collect();
+        return pcm.samples.clone();
     }
     // Down-mix >2 channels to stereo (first two channels).
-    pcm.samples.chunks(ch).flat_map(|f| [f[0] as f32 / 32768.0, f[1] as f32 / 32768.0]).collect()
+    pcm.samples.chunks(ch).flat_map(|f| [f[0], f[1]]).collect()
 }
 
 /// Where a voice is heard from.

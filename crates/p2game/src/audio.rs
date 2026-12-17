@@ -96,6 +96,19 @@ pub fn set_listener_override(v: Option<(Vec3, [i32; 3])>) {
     }
 }
 
+/// Releases decoded SFX/music PCM caches, occlusion collision world, and per-level ambient state.
+pub fn clear_level_caches() {
+    if let Some(a) = audio() {
+        a.cache.borrow_mut().clear_all();
+        a.ambient_seen.borrow_mut().clear();
+        *a.occlusion_world.borrow_mut() = None;
+        *a.lib.borrow_mut() = None;
+        if let Ok(mut e) = a.engine.lock() {
+            e.clear_level();
+        }
+    }
+}
+
 /// Game pause (`Level.Pauser`): world sounds playing now hold, ambient loops stop updating;
 /// menu sounds started while paused still play (UE2 pauses the world's audio, not the UI's).
 pub fn set_world_paused(paused: bool) {

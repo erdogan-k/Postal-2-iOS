@@ -129,13 +129,19 @@ impl Library {
     /// asset package bytes don't accumulate in RAM across level loads on mobile devices.
     pub fn trim_large_cache(&self, max_bytes: usize) {
         let mut cache = self.cache.lock().unwrap();
-        cache.retain(|_, v| match v {
+        let mut weak = self.weak_cache.lock().unwrap();
+        cache.retain(|k, v| match v {
             Some(pkg) => {
                 let is_script = pkg.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("u"));
-                is_script || pkg.data.len() <= max_bytes
+                let keep = is_script || pkg.data.len() <= max_bytes;
+                if !keep {
+                    weak.insert(k.clone(), Arc::downgrade(pkg));
+                }
+                keep
             }
             None => true,
         });
+        weak.retain(|_, w| w.strong_count() > 0);
     }
 
     /// Resolves a reference made from `pkg` to the package/export that defines it.

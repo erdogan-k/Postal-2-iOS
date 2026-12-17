@@ -348,6 +348,20 @@ impl GameHost {
         self.lib.insert(map.clone());
     }
 
+    /// Drops per-level map, animation, skeletal mesh, and extension caches before travel.
+    pub fn clear_level_caches(&self) {
+        self.anims.borrow_mut().clear();
+        self.meshes.borrow_mut().clear();
+        self.sets.borrow_mut().clear();
+        self.sounds.borrow_mut().clear();
+        self.ext.borrow_mut().clear();
+        self.frame_hooks.borrow_mut().clear();
+        self.frame_hook_names.borrow_mut().clear();
+        *self.world.borrow_mut() = None;
+        *self.map.borrow_mut() = None;
+        self.level_objects.borrow_mut().clear();
+    }
+
     /// Adds a named per-frame hook (the name labels it in frame-time profiles).
     pub fn add_frame_hook(&self, name: &str, f: impl FnMut(&mut Vm, f32) + 'static) {
         let mut hooks = self.frame_hooks.borrow_mut();

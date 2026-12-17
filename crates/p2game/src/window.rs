@@ -109,6 +109,11 @@ pub(crate) struct Sim {
     driven: Vec<Driven>,
     pub(crate) paused: bool,
     pub(crate) frames: u64,
+    /// Script frames ticked in the current level (reset to 0 on every travel/save load).
+    level_frames: u64,
+    /// True while an iOS multi-frame travel teardown is waiting for GPU memory reclamation;
+    /// pauses script/UI/rig/dynmesh systems so they do not respawn old-level assets mid-unload.
+    pub(crate) travelling: bool,
     moved_total: u64,
     rigs: crate::rigs::RigTracker,
     /// Runtime-spawned static mesh actors (see `dynmesh`).
@@ -220,7 +225,7 @@ pub fn run(cfg: BootConfig, args: Args) {
     game.begin_play(&options);
     game.drain_log(false);
     println!("begin play done: {} live actors, GameInfo {} ({:.2} s since boot)", game.live_actors(), game.game_class, boot_secs());
-    let mut sim = Sim { game, driven: Vec::new(), paused: false, frames: 0, moved_total: 0, rigs: Default::default(), dynmesh: Default::default(), on_travel: Vec::new(), reload: true, loaded_save: false, merge: None, merged: Vec::new(), merged_check: 0 };
+    let mut sim = Sim { game, driven: Vec::new(), paused: false, frames: 0, level_frames: 0, travelling: false, moved_total: 0, rigs: Default::default(), dynmesh: Default::default(), on_travel: Vec::new(), reload: true, loaded_save: false, merge: None, merged: Vec::new(), merged_check: 0 };
 
     let mut app = App::new();
     let t_plugins = std::time::Instant::now();
@@ -241,8 +246,11 @@ pub fn run(cfg: BootConfig, args: Args) {
     }
     if std::env::var_os("P2VIEW_NO_BINDLESS").is_some() || cfg!(target_os = "ios") {
         // Per-material bind groups (no texture binding arrays): avoids iOS Metal bindless
-        // argument-buffer black-screen / VRAM issues in Bevy 0.19.
-        let wgpu = bevy::render::settings::WgpuSettings { disabled_features: Some(bevy::render::settings::WgpuFeatures::TEXTURE_BINDING_ARRAY), ..default() };
+        // argument-buffer black-screen / VRAM issues in Bevy 0.19. Prefer minimal GPU memory pools on iOS.
+        let mut wgpu = bevy::render::settings::WgpuSettings { disabled_features: Some(bevy::render::settings::WgpuFeatures::TEXTURE_BINDING_ARRAY), ..default() };
+        if cfg!(target_os = "ios") {
+            wgpu.memory_hints = bevy::render::settings::MemoryHints::MemoryUsage;
+        }
         plugins = plugins.set(bevy::render::RenderPlugin { render_creation: wgpu.into(), ..default() });
     }
     app.add_plugins(plugins);
@@ -267,9 +275,11 @@ pub fn run(cfg: BootConfig, args: Args) {
         .add_plugins(crate::realinput::RealInputPlugin)
         .add_plugins(crate::pilot::PilotPlugin)
         .add_plugins(crate::tour::TourPlugin)
-        .add_plugins(outdoor::OutdoorPlugin)
-        .add_plugins(p2view::baked::BakedPlugin)
-        .insert_resource(ClearColor(Color::srgb(0.55, 0.68, 0.85)))
+        .add_plugins(outdoor::OutdoorPlugin);
+    if !cfg!(target_os = "ios") {
+        app.add_plugins(p2view::baked::BakedPlugin);
+    }
+    app.insert_resource(ClearColor(Color::srgb(0.55, 0.68, 0.85)))
         .insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 900.0, ..default() })
         .insert_resource(WinArgs { map, unlit, screenshot, view_npc })
         .init_resource::<Frames>()
@@ -451,6 +461,10 @@ fn travel(
     mut commands: Commands,
     mut sim: NonSendMut<Sim>,
     mut rig_cache: ResMut<p2anim::rig::RigCache>,
+    mut fx_assets: ResMut<p2fx::FxAssets>,
+    mut fx_ents: ResMut<p2fx::render_vm::VmEntities>,
+    mut canvas_cache: ResMut<p2canvas::RenderCache>,
+    mut zone_graph: Option<ResMut<p2view::zones::ZoneGraph>>,
     level: Query<Entity, With<LevelEntity>>,
     vm_rigs: Query<(Entity, &crate::rigs::VmRig)>,
     world_meshes: Query<Entity, (With<Mesh3d>, Without<LevelEntity>, Without<bevy::camera::visibility::RenderLayers>)>,
@@ -458,15 +472,43 @@ fn travel(
     mut pending: Local<Option<(String, String, u8)>>,
     loading: Query<Entity, With<LoadingScreen>>,
 ) {
-    let _ = (&mut rig_cache, &world_meshes);
+    let _ = (&mut rig_cache, &mut fx_assets, &mut fx_ents, &mut canvas_cache, &mut zone_graph, &world_meshes);
+    if cfg!(target_os = "ios") && crate::perflog::take_memory_warning() {
+        sim.game.host.lib.trim_large_cache(0);
+        p2game::fx_glue::trim_caches();
+        if let Some(a) = p2game::audio::audio() {
+            a.cache.borrow_mut().clear_all();
+        }
+        crate::perflog::report(&format!("ios: memory-warning trim{}", crate::perflog::mem_tag()));
+    }
     // A save load (in tick_script) already replaced the level: drop the old level's render
     // entities and actor rigs the same way a travel does.
     if sim.loaded_save {
         sim.loaded_save = false;
         drop_level_entities(&mut commands, &level, &vm_rigs);
+        if cfg!(target_os = "ios") {
+            for e in &world_meshes {
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.despawn();
+                }
+            }
+            sim.dynmesh.despawn_all(&mut commands);
+            fx_ents.clear(&mut commands);
+            fx_assets.clear();
+            canvas_cache.clear();
+            rig_cache.clear();
+            if let Some(g) = zone_graph.as_mut() {
+                g.clear();
+            }
+            p2game::audio::clear_level_caches();
+            p2game::fx_glue::trim_caches();
+            sim.game.host.lib.trim_large_cache(0);
+        }
         sim.driven.clear();
         sim.merge = None;
         sim.rigs.clear();
+        sim.level_frames = 0;
+        sim.travelling = false;
         sim.reload = true;
         if let Ok(mut w) = windows.single_mut() {
             w.title = "Postal 2 Rust/Bevy".to_string();
@@ -501,10 +543,10 @@ fn travel(
     let Some((_, _, waited)) = pending.as_mut() else { return };
     let wait_frames = if cfg!(target_os = "ios") { 4 } else { 2 };
     if *waited < wait_frames {
-        #[cfg(target_os = "ios")]
-        if *waited == 1 {
-            // Despawn the old level and clear caches 3 frames before sim.game.travel() so Bevy
-            // and Metal actually release old GPU/CPU assets before loading the next map.
+        if cfg!(target_os = "ios") && *waited == 1 {
+            // Pause script/UI/rig/dynmesh systems while tearing down so they do not respawn the
+            // old level during the wait frames while Bevy and Metal reclaim GPU/CPU memory.
+            sim.travelling = true;
             drop_level_entities(&mut commands, &level, &vm_rigs);
             for e in &world_meshes {
                 if let Ok(mut ec) = commands.get_entity(e) {
@@ -512,14 +554,21 @@ fn travel(
                 }
             }
             sim.dynmesh.despawn_all(&mut commands);
+            fx_ents.clear(&mut commands);
+            fx_assets.clear();
+            canvas_cache.clear();
             sim.driven.clear();
             sim.merge = None;
             sim.rigs.clear();
             rig_cache.clear();
-            if let Some(a) = p2game::audio::audio() {
-                a.cache.borrow_mut().clear_music();
+            if let Some(g) = zone_graph.as_mut() {
+                g.clear();
             }
-            sim.game.host.lib.trim_large_cache(1024 * 1024);
+            p2game::physics::clear_current();
+            p2game::audio::clear_level_caches();
+            p2game::fx_glue::clear_level_caches();
+            p2game::cinema::clear_level_caches();
+            sim.game.host.lib.trim_large_cache(0);
             crate::perflog::report(&format!("travel: frame-1 unload{}", crate::perflog::mem_tag()));
         }
         *waited += 1;
@@ -527,10 +576,13 @@ fn travel(
     }
     let Some((map, opts, _)) = pending.take() else { return };
     for e in &loading {
-        commands.entity(e).despawn();
+        if let Ok(mut ec) = commands.get_entity(e) {
+            ec.despawn();
+        }
     }
     crate::perflog::report(&format!("travel: {map}{opts}"));
     let sim = &mut *sim;
+    sim.travelling = false;
     // `?load=N` (no map): the Load Game menu asks for a save slot, not a level.
     if map.split('#').next().unwrap_or("").is_empty() {
         match p2game::boot::url_option(&opts, "load").and_then(|s| s.trim_end_matches('#').parse::<i32>().ok()) {
@@ -541,9 +593,8 @@ fn travel(
     }
     let t_travel = std::time::Instant::now();
     *TRAVEL_START.lock().unwrap_or_else(|p| p.into_inner()) = Some(t_travel);
-    #[cfg(target_os = "ios")]
-    {
-        sim.game.host.lib.trim_large_cache(1024 * 1024);
+    if cfg!(target_os = "ios") {
+        sim.game.host.lib.trim_large_cache(0);
         crate::perflog::report(&format!("travel: pre-load trim{}", crate::perflog::mem_tag()));
     }
     if !sim.game.travel(&map, &opts) {
@@ -553,9 +604,14 @@ fn travel(
     println!("load: travel boot {:.2} s", t_travel.elapsed().as_secs_f32());
     sim.game.drain_log(false);
     drop_level_entities(&mut commands, &level, &vm_rigs);
+    if cfg!(target_os = "ios") {
+        sim.dynmesh.despawn_all(&mut commands);
+        rig_cache.clear();
+    }
     sim.driven.clear();
     sim.merge = None;
     sim.rigs.clear();
+    sim.level_frames = 0;
     sim.reload = true;
     for f in sim.on_travel.iter_mut() {
         f(&mut sim.game);
@@ -738,21 +794,27 @@ fn load_scene(
     let (fog_color, fog_falloff) = spawned.fog.unwrap_or((Color::srgb(0.55, 0.68, 0.85), FogFalloff::Linear { start: 250.0, end: 1400.0 }));
     let (pos, dir) = if data.spawn_found { data.spawn } else { (Vec3::new(0.0, 10.0, 0.0), Vec3::X) };
     let yaw = (-dir.z).atan2(dir.x);
-    commands.spawn((
+    let mut cam = commands.spawn((
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection { fov: 75f32.to_radians(), far: 1500.0, ..default() }),
         DistanceFog { color: fog_color, falloff: fog_falloff, ..default() },
         Transform::from_translation(pos + Vec3::Y * 1.2).with_rotation(cam_rot(yaw, 0.0)),
         FlyCam { yaw, pitch: 0.0 },
     ));
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        cam.insert(Msaa::Off);
+    }
     #[cfg(target_os = "ios")]
     {
-        lib.trim_large_cache(2 * 1024 * 1024);
+        lib.trim_large_cache(0);
         crate::perflog::report(&format!("load_scene: trimmed cache{}", crate::perflog::mem_tag()));
     }
 }
 
 fn tick_script(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, ui: Res<crate::ui::UiInput>, mut sim: NonSendMut<Sim>) {
+    if sim.travelling {
+        return;
+    }
     // Debug pause (P), only for free-camera viewing: with a player, P is a game key (and typing
     // "packnheat" in the console must not freeze the world).
     if keys.just_pressed(KeyCode::KeyP) && !ui.captured && sim.game.player_controller.is_none() {
@@ -782,12 +844,18 @@ fn tick_script(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, ui: Res<crate::
     // SaveGame / LoadGame console commands (a load replaces the level: rebuild the scene).
     let t_save = std::time::Instant::now();
     for l in p2game::save::process_requests(&mut sim.game) {
-        println!("{l} ({:.0} ms)", t_save.elapsed().as_secs_f64() * 1000.0);
+        let msg = format!("{l} ({:.0} ms){}", t_save.elapsed().as_secs_f64() * 1000.0, crate::perflog::mem_tag());
+        if cfg!(target_os = "ios") {
+            crate::perflog::report(&msg);
+        } else {
+            println!("{msg}");
+        }
         if l.starts_with("LoadGame") && !l.contains("failed") {
             sim.loaded_save = true;
         }
     }
     sim.frames += 1;
+    sim.level_frames += 1;
 }
 
 /// Merges the level's static mesh actors that script can no longer change into shared meshes
@@ -797,8 +865,8 @@ fn tick_script(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, ui: Res<crate::
 /// cannot move or destroy them later), visible and alive; their entities stop being driven.
 /// `P2GAME_NO_MERGE` turns this off.
 fn merge_statics(mut commands: Commands, mut sim: NonSendMut<Sim>, mut meshes: ResMut<Assets<Mesh>>, materials: Res<Assets<StandardMaterial>>) {
-    // Script frame 2: the GameInfo's startup state code (PrepActorsByGroup) runs on the first tick.
-    if sim.merge.is_none() || sim.frames < 2 {
+    // Script frame 2 of the current level: the GameInfo's startup state code (PrepActorsByGroup) runs on the first tick.
+    if sim.travelling || sim.merge.is_none() || sim.level_frames < 2 {
         return;
     }
     let _t = SysTimer::new("merge");
@@ -899,6 +967,9 @@ fn mesh_census(
 }
 
 fn sync_transforms(mut commands: Commands, mut sim: NonSendMut<Sim>, mut q: Query<(&mut Transform, &mut Visibility)>) {
+    if sim.travelling {
+        return;
+    }
     let _t = SysTimer::new("sync");
     let sim = &mut *sim;
     // Merged actors are no longer driven: report any that script changed after all (should be none).
@@ -963,6 +1034,9 @@ fn dyn_meshes(
     mut images: ResMut<Assets<Image>>,
     mut q: Query<(&mut Transform, &mut Visibility)>,
 ) {
+    if sim.travelling {
+        return;
+    }
     let _t = SysTimer::new("dyn_meshes");
     let sim = &mut *sim;
     let lib = sim.game.host.lib.clone();
@@ -981,12 +1055,15 @@ fn spawn_rigs(
     mut images: ResMut<Assets<Image>>,
     mut bindposes: ResMut<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
 ) {
+    if sim.travelling {
+        return;
+    }
     let _t = SysTimer::new("spawn_rigs");
     let sim = &mut *sim;
     let mut assets = crate::rigs::rig_assets(&mut meshes, &mut materials, &mut images, &mut bindposes);
     let host = sim.game.host.clone();
     let n = crate::rigs::spawn_new_rigs(&mut commands, &host, &sim.game.world.vm, sim.game.player_controller, &mut sim.rigs, &mut cache, &mut assets);
-    if n > 0 && sim.frames < 3 {
+    if n > 0 && sim.level_frames < 3 {
         println!("rigs: {n} skeletal actors spawned ({} total, {} failed) in {:.0} ms", sim.rigs.rigs.len(), sim.rigs.failed, _t.1.elapsed().as_secs_f64() * 1000.0);
     }
 }
@@ -1018,6 +1095,9 @@ fn pose_rigs(
     mut tfs: Query<&mut Transform, Without<crate::rigs::VmRig>>,
     mut vis: Query<&mut Visibility, Without<crate::rigs::VmRig>>,
 ) {
+    if sim.travelling {
+        return;
+    }
     let _t = SysTimer::new("pose_rigs");
     crate::rigs::pose_rigs(&sim.game.host, &sim.game.world.vm, &rigs, &mut tfs, &mut vis);
 }

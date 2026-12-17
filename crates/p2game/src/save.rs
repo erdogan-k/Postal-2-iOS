@@ -294,10 +294,19 @@ struct WCx<'a> {
     pkg_index: &'a mut HashMap<String, Option<PkgIndex>>,
 }
 
-type PkgIndex = (std::sync::Arc<Package>, HashMap<String, Vec<usize>>);
+struct ExportMeta {
+    name: String,
+    outer: Option<usize>,
+    class: String,
+}
+
+struct PkgIndex {
+    exports: Vec<ExportMeta>,
+    by_name: HashMap<String, Vec<usize>>,
+}
 
 /// `host::resolve_path(lib, path, None)` through a name index: the same candidates in the same
-/// order, so the same result, without scanning every export per lookup.
+/// order, so the same result, without scanning every export per lookup or pinning raw packages.
 fn resolve_indexed(lib: &upkg::library::Library, index: &mut HashMap<String, Option<PkgIndex>>, path: &str) -> Option<(String, String)> {
     // Package contents never change for a path, so the answer is kept across saves.
     if let Some(r) = CLASS_OF.with(|c| c.borrow().get(path).cloned()) {
@@ -321,35 +330,43 @@ fn resolve_indexed_uncached(lib: &upkg::library::Library, index: &mut HashMap<St
     let entry = index.entry(pkg_name.to_ascii_lowercase()).or_insert_with(|| {
         lib.package(pkg_name).map(|pkg| {
             let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+            let mut exports = Vec::with_capacity(pkg.exports.len());
             for (i, e) in pkg.exports.iter().enumerate() {
-                by_name.entry(pkg.name(e.name).to_ascii_lowercase()).or_default().push(i);
+                let name = pkg.name(e.name).to_string();
+                by_name.entry(name.to_ascii_lowercase()).or_default().push(i);
+                let outer = match e.outer {
+                    ObjRef::Export(o) => Some(o),
+                    _ => None,
+                };
+                let class = pkg.export_class(i).to_string();
+                exports.push(ExportMeta { name, outer, class });
             }
-            (pkg, by_name)
+            PkgIndex { exports, by_name }
         })
     });
-    let (pkg, by_name) = entry.as_ref()?;
-    let cands = by_name.get(&leaf.to_ascii_lowercase())?;
+    let idx = entry.as_ref()?;
+    let cands = idx.by_name.get(&leaf.to_ascii_lowercase())?;
     let mut fallback = None;
     for &i in cands {
-        let mut outer = pkg.exports[i].outer;
+        let mut outer = idx.exports[i].outer;
         let mut ok = true;
         for g in &groups {
             match outer {
-                ObjRef::Export(o) if pkg.name(pkg.exports[o].name).eq_ignore_ascii_case(g) => outer = pkg.exports[o].outer,
+                Some(o) if idx.exports[o].name.eq_ignore_ascii_case(g) => outer = idx.exports[o].outer,
                 _ => {
                     ok = false;
                     break;
                 }
             }
         }
-        if ok && outer == ObjRef::Null {
+        if ok && outer.is_none() {
             fallback = Some(i);
             break;
         }
         fallback.get_or_insert(i);
     }
     let i = fallback?;
-    let cn = pkg.export_class(i).to_string();
+    let cn = idx.exports[i].class.clone();
     let cp = class_package_of(&cn);
     Some((cn, cp))
 }
