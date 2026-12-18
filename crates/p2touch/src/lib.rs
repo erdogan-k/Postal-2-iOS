@@ -28,10 +28,18 @@ pub enum Action {
     Kick,
     NextWeapon,
     PrevWeapon,
+    Map,
+    QuickSave,
+    InvNext,
+    UseItem,
+    Zipper,
+    QuickHealth,
+    Cheats,
+    Edit,
 }
 
 impl Action {
-    pub const ALL: [Action; 11] = [
+    pub const ALL: [Action; 19] = [
         Action::Fire,
         Action::AltFire,
         Action::Reload,
@@ -43,6 +51,14 @@ impl Action {
         Action::Kick,
         Action::NextWeapon,
         Action::PrevWeapon,
+        Action::Map,
+        Action::QuickSave,
+        Action::InvNext,
+        Action::UseItem,
+        Action::Zipper,
+        Action::QuickHealth,
+        Action::Cheats,
+        Action::Edit,
     ];
 
     pub fn name(self) -> &'static str {
@@ -58,24 +74,49 @@ impl Action {
             Action::Kick => "kick",
             Action::NextWeapon => "next_weapon",
             Action::PrevWeapon => "prev_weapon",
+            Action::Map => "map",
+            Action::QuickSave => "quick_save",
+            Action::InvNext => "inv_next",
+            Action::UseItem => "use_item",
+            Action::Zipper => "zipper",
+            Action::QuickHealth => "quick_health",
+            Action::Cheats => "cheats",
+            Action::Edit => "edit",
         }
     }
 
-    /// Nombre del comando del juego. Los bindings del jugador deciden qué tecla lo dispara.
-    pub fn command(self) -> &'static str {
+    /// Nombres de comando del juego (el primero que tenga tecla asignada gana). Son los `exec`
+    /// reales de Postal 2; si ninguno tiene tecla se ejecuta el primero directamente.
+    pub fn commands(self) -> &'static [&'static str] {
         match self {
-            Action::Fire => "Fire",
-            Action::AltFire => "AltFire",
-            Action::Reload => "Reload",
-            Action::Jump => "Jump",
-            Action::Crouch => "Duck",
-            Action::Use => "Use",
-            Action::Pause => "Pause",
-            Action::Holster => "Holster",
-            Action::Kick => "Kick",
-            Action::NextWeapon => "NextWeapon",
-            Action::PrevWeapon => "PrevWeapon",
+            Action::Fire => &["Fire"],
+            Action::AltFire => &["AltFire"],
+            Action::Reload => &["Reload"],
+            Action::Jump => &["Jump"],
+            Action::Crouch => &["Duck"],
+            Action::Use => &["Use"],
+            Action::Pause | Action::Cheats | Action::Edit => &[],
+            Action::Holster => &["ToggleToHands", "SwitchToHands"],
+            Action::Kick => &["DoKick", "Kick"],
+            Action::NextWeapon => &["NextWeapon"],
+            Action::PrevWeapon => &["PrevWeapon"],
+            Action::Map => &["QuickUseMap", "UseMap"],
+            Action::QuickSave => &["QuickSave"],
+            Action::InvNext => &["InventoryNext", "NextItem"],
+            Action::UseItem => &["InventoryActivate", "ActivateInventoryItem"],
+            Action::Zipper => &["UseZipper"],
+            Action::QuickHealth => &["QuickHealth"],
         }
+    }
+
+    /// Primer comando (compatibilidad).
+    pub fn command(self) -> &'static str {
+        self.commands().first().copied().unwrap_or("")
+    }
+
+    /// Botones que se mantienen mientras el dedo está abajo (el resto son toques únicos).
+    pub fn is_hold(self) -> bool {
+        matches!(self, Action::Fire | Action::AltFire | Action::Crouch | Action::Jump)
     }
 
     pub fn parse(s: &str) -> Option<Action> {
@@ -124,26 +165,51 @@ impl Default for Layout {
             stick: Stick { x: 0.106, y: 0.794, size: 0.235, opacity: 0.8, visible: true },
             look_sensitivity: 1.0,
             buttons: vec![
-                b(Action::Fire, 0.869, 0.805, 0.20, true),
-                b(Action::AltFire, 0.832, 0.923, 0.07, true),
-                b(Action::Reload, 0.051, 0.601, 0.17, true),
-                b(Action::Jump, 0.920, 0.695, 0.14, true),
-                b(Action::Crouch, 0.934, 0.884, 0.125, true),
-                b(Action::Use, 0.818, 0.704, 0.14, true),
-                b(Action::Kick, 0.791, 0.843, 0.14, true),
-                b(Action::NextWeapon, 0.973, 0.573, 0.11, true),
-                b(Action::Pause, 0.964, 0.058, 0.075, true),
-                b(Action::Holster, 0.60, 0.90, 0.08, false),
-                b(Action::PrevWeapon, 0.55, 0.90, 0.08, false),
+                b(Action::Fire, 0.890, 0.780, 0.20, true),
+                b(Action::AltFire, 0.770, 0.915, 0.11, true),
+                b(Action::Jump, 0.950, 0.575, 0.12, true),
+                b(Action::Kick, 0.775, 0.715, 0.12, true),
+                b(Action::Crouch, 0.665, 0.880, 0.11, true),
+                b(Action::NextWeapon, 0.860, 0.545, 0.10, true),
+                b(Action::PrevWeapon, 0.860, 0.420, 0.09, true),
+                b(Action::UseItem, 0.050, 0.400, 0.10, true),
+                b(Action::InvNext, 0.050, 0.520, 0.10, true),
+                b(Action::Zipper, 0.165, 0.520, 0.10, true),
+                b(Action::Map, 0.200, 0.075, 0.085, true),
+                b(Action::QuickSave, 0.285, 0.075, 0.085, true),
+                b(Action::QuickHealth, 0.370, 0.075, 0.085, true),
+                b(Action::Cheats, 0.790, 0.060, 0.075, true),
+                b(Action::Edit, 0.880, 0.060, 0.075, true),
+                b(Action::Pause, 0.964, 0.060, 0.075, true),
+                b(Action::Holster, 0.560, 0.920, 0.085, true),
+                b(Action::Reload, 0.45, 0.92, 0.08, false),
+                b(Action::Use, 0.40, 0.92, 0.08, false),
             ],
         }
     }
 }
 
 /// Cabecera del formato. La versión sirve para reescribir diseños viejos (ver `TouchCtl::load`).
-pub const LAYOUT_HEADER: &str = "# Postal 2 touch layout v3";
+pub const LAYOUT_HEADER: &str = "# Postal 2 touch layout v4";
 
 impl Layout {
+    /// Mueve un control (centro normalizado 0..1).
+    pub fn move_stick(&mut self, x: f32, y: f32) {
+        self.stick.x = clamp01(x);
+        self.stick.y = clamp01(y);
+    }
+
+    /// Cambia el tamaño de un control multiplicando por `factor`.
+    pub fn scale_stick(&mut self, factor: f32) {
+        self.stick.size = (self.stick.size * factor).clamp(0.1, 0.6);
+    }
+
+    pub fn scale_button(&mut self, action: Action, factor: f32) {
+        if let Some(b) = self.button_mut(action) {
+            b.size = (b.size * factor).clamp(0.04, 0.5);
+        }
+    }
+
     pub fn button(&self, action: Action) -> Option<&Button> {
         self.buttons.iter().find(|b| b.action == action)
     }

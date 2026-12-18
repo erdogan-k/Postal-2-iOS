@@ -690,6 +690,9 @@ fn held(k: KeyCode) -> bool {
     DEV_KEYS.with(|d| d.borrow().held.contains(&k))
 }
 
+/// Set by the touch overlay's cheat button (no F10 key on a phone).
+pub(crate) static DEV_TOGGLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[allow(clippy::too_many_arguments)]
 fn dev_input(
     time: Res<Time>,
@@ -704,7 +707,7 @@ fn dev_input(
 ) {
     let _ = &sim;
     let dt = time.delta_secs();
-    if just(KeyCode::F10) {
+    if just(KeyCode::F10) || DEV_TOGGLE.swap(false, std::sync::atomic::Ordering::Relaxed) {
         st.open = !st.open;
         st.rebuild = true;
         if std::env::var_os("P2GAME_DEV_TRACE").is_some() {

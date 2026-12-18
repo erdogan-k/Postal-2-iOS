@@ -805,6 +805,9 @@ pub fn load_into_with(game: &mut Game, save: std::sync::Arc<Package>, sidecar_pa
             vm.fire_event(a, "PostLoadGame", vec![]);
         }
     }
+    let host = game.host.clone();
+    host.restore_attachments(&game.world.vm);
+    host.update_attachments(&mut game.world.vm);
     st
 }
 
@@ -861,6 +864,7 @@ fn install_loaded_level(game: &mut Game, lv: Level, map_pkg: Option<std::sync::A
     *host.level_objects.borrow_mut() = nav_objects;
     world.vm.set_host(host.clone());
     crate::host::run_level_hooks(&host, &mut world.vm);
+    host.restore_attachments(&world.vm);
     game.host = host;
     game.game_info = lv.level_info.and_then(|li| world.vm.get_prop(li, "Game").and_then(|v| v.as_obj()));
     game.game_class = game.game_info.map(|g| world.class_path(world.vm.objects[g].class)).unwrap_or_else(|| "(none)".into());

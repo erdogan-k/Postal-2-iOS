@@ -142,6 +142,7 @@ pub(crate) fn ui_frame(
     mut exit: MessageWriter<AppExit>,
 ) {
     if sim.travelling || sim.reload {
+        touch.release_all();
         return;
     }
     let Ok(mut win) = windows.single_mut() else { return };
@@ -173,6 +174,16 @@ pub(crate) fn ui_frame(
     let scale = win.physical_width() as f32 / win.width().max(1.0);
     let touched = crate::touchctl::frame(&mut touch, &touches, (win.width(), win.height()), capture.captured, dt, scale, &mut |c: &str| ui.front.command_key(c));
     let had_touch_ev = !touched.events.is_empty();
+    if touched.cheats {
+        crate::devmenu::DEV_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if !touched.execs.is_empty() {
+        if let Some(pc) = sim.game.player_controller {
+            for c in &touched.execs {
+                crate::frontend::exec_command(&mut sim.game.world.vm, pc, c);
+            }
+        }
+    }
     let had_touch_release = touched.events.iter().any(|e| e.key == p2input::Key::LEFT_MOUSE && e.action == p2input::Action::Release);
     events.extend(touched.events);
     if let Some(p) = touched.mouse {

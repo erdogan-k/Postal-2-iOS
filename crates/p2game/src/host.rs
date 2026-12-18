@@ -421,6 +421,13 @@ impl GameHost {
         if let Some(set) = mesh.default_anim.as_deref().and_then(|p| self.anim_set(p)) {
             inst.link_skel_anim(set);
         }
+        // Mesh swap: carry the old attachments (heads, hats...) over to the new instance.
+        let old: Vec<(u64, String)> = self.anims.borrow().get(&a).map(|o| o.inst.attachments().map(|(id, at)| (*id, o.inst.skeleton.names[at.bone].clone())).collect()).unwrap_or_default();
+        for (id, bone) in old {
+            let rl = Vec3::from(vm.get_prop(id as ObjId, "RelativeLocation").map(|v| v.as_vec()).unwrap_or_default());
+            let rr = vm.get_prop(id as ObjId, "RelativeRotation").map(|v| v.as_rot()).unwrap_or_default();
+            inst.attach_to_bone(id, &bone, rl, rr);
+        }
         self.stats.borrow_mut().instances += 1;
         self.anims.borrow_mut().insert(a, ActorAnim { mesh, inst });
         true
@@ -556,6 +563,29 @@ impl GameHost {
     }
 
     /// Places every bone-attached actor at its bone (world Location/Rotation).
+    /// Rebuilds the bone attachments from the actors' saved `Base`/`AttachmentBone` properties
+    /// (after a load the anim instances are empty and `AttachToBone` is not rerun, so heads, hats
+    /// and weapons would stay frozen where they were saved).
+    pub fn restore_attachments(&self, vm: &Vm) {
+        let actors: Vec<ObjId> = vm.actors.clone();
+        for child in actors {
+            if vm.objects[child].deleted {
+                continue;
+            }
+            let bone = vm.get_prop(child, "AttachmentBone").map(|v| v.as_name()).unwrap_or_default();
+            if bone.is_empty() || bone.eq_ignore_ascii_case("None") {
+                continue;
+            }
+            let Some(parent) = vm.get_prop(child, "Base").and_then(|v| v.as_obj()) else { continue };
+            if parent == child || vm.objects.get(parent).is_none_or(|o| o.deleted) {
+                continue;
+            }
+            let rel_l = Vec3::from(vm.get_prop(child, "RelativeLocation").map(|v| v.as_vec()).unwrap_or_default());
+            let rel_r = vm.get_prop(child, "RelativeRotation").map(|v| v.as_rot()).unwrap_or_default();
+            self.with_inst(vm, parent, |i| i.attach_to_bone(child as u64, &bone, rel_l, rel_r));
+        }
+    }
+
     pub fn update_attachments(&self, vm: &mut Vm) {
         // Attachments chain (shades/hat bolton -> head -> body). The anim map has no order, so a
         // child placed before its parent had moved used the parent's previous transform: head
@@ -794,7 +824,17 @@ impl GameHost {
                 let keep = a.get(1).is_some_and(|v| v.as_bool());
                 let old_sets: Vec<Arc<AnimSet>> = if keep { self.anims.borrow().get(&me).map(|x| x.inst.anim_sets().cloned().collect()).unwrap_or_default() } else { Vec::new() };
                 vm.set_prop(me, "Mesh", a.first().cloned().unwrap_or(Value::Object(None)));
+                let old_att: Vec<(u64, String)> = self.anims.borrow().get(&me).map(|o| o.inst.attachments().map(|(id, at)| (*id, o.inst.skeleton.names[at.bone].clone())).collect()).unwrap_or_default();
                 self.anims.borrow_mut().remove(&me);
+                if self.ensure(vm, me) && !old_att.is_empty() {
+                    self.with_inst(vm, me, |i| {
+                        for (id, bone) in &old_att {
+                            let rl = Vec3::from(vm.get_prop(*id as ObjId, "RelativeLocation").map(|v| v.as_vec()).unwrap_or_default());
+                            let rr = vm.get_prop(*id as ObjId, "RelativeRotation").map(|v| v.as_rot()).unwrap_or_default();
+                            i.attach_to_bone(*id, bone, rl, rr);
+                        }
+                    });
+                }
                 if self.ensure(vm, me) && keep {
                     self.with_inst(vm, me, |i| {
                         for s in old_sets {

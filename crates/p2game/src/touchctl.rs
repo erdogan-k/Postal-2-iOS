@@ -40,6 +40,18 @@ struct Finger {
     held: Vec<(&'static str, Key)>,
 }
 
+/// Control picked in the layout editor.
+#[derive(Clone, Copy, PartialEq)]
+enum Sel {
+    Stick,
+    Button(Action),
+}
+
+/// Editor toolbar buttons (centre x, y as fractions of the screen; `ED_SIZE` of the short side).
+const ED_SIZE: f32 = 0.11;
+const ED_BAR: [(&str, f32); 5] = [("-", 0.30), ("+", 0.40), ("SIFIRLA", 0.52), ("GIZLE", 0.64), ("BITTI", 0.76)];
+const ED_Y: f32 = 0.12;
+
 struct PendingTap {
     pos: (f32, f32),
     frame: u8,
@@ -52,6 +64,12 @@ pub(crate) struct TouchCtl {
     /// Queued menu tap: moves mouse first, then presses on frame 1 and releases on frame 3
     /// (UWindow ignores Press+Release on the same frame).
     pending_tap: Option<PendingTap>,
+    /// Layout editor on: touches move/resize controls instead of playing.
+    pub(crate) edit: bool,
+    selected: Option<Sel>,
+    drag: Option<(u64, Sel)>,
+    /// Keys to release at the next frame (fingers dropped while the frame could not run).
+    pending_release: Vec<Key>,
     /// Stick deflection this frame (-1..1 each axis), for the knob. None when not touched.
     pub(crate) knob: Option<(f32, f32)>,
     /// True while a menu owns the input: the overlay is hidden then.
@@ -92,11 +110,32 @@ impl TouchCtl {
                 }
             }
         }
-        TouchCtl { layout, fingers: HashMap::new(), pending_tap: None, knob: None, menu: false, reload_in: 0.0, mtime: None }
+        TouchCtl { layout, fingers: HashMap::new(), pending_tap: None, edit: false, selected: None, drag: None, pending_release: Vec::new(), knob: None, menu: false, reload_in: 0.0, mtime: None }
     }
 }
 
 impl TouchCtl {
+    /// Drops every finger and queues the release of whatever they held (travel, reload, menus).
+    pub(crate) fn release_all(&mut self) {
+        for (_, f) in self.fingers.drain() {
+            if let Some(k) = f.key {
+                self.pending_release.push(k);
+            }
+            for (_, k) in f.held {
+                self.pending_release.push(k);
+            }
+        }
+        self.knob = None;
+        self.drag = None;
+    }
+
+    fn save_layout(&self) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(path) = layout_path() {
+            let _ = std::fs::write(path, self.layout.to_text());
+        }
+    }
+
     /// Vuelve a leer el diseño cuando el archivo cambia, para ver los cambios del editor sin reiniciar.
     /// Mira la fecha de modificación cada medio segundo; si el archivo no es de esta versión, lo ignora.
     fn reload_if_changed(&mut self, dt: f32) {
@@ -134,6 +173,10 @@ pub(crate) struct TouchFrame {
     pub(crate) events: Vec<InputEvent>,
     /// Cursor position to use this frame (menus follow the finger).
     pub(crate) mouse: Option<(f32, f32)>,
+    /// Commands to run directly (tap buttons without a bound key).
+    pub(crate) execs: Vec<&'static str>,
+    /// The cheat/dev menu button was tapped.
+    pub(crate) cheats: bool,
 }
 
 fn ev(key: Key, action: KeyAction, delta: f32) -> InputEvent {
@@ -144,7 +187,7 @@ fn button_key(a: Action, resolve: &mut dyn FnMut(&str) -> Option<Key>) -> Option
     if a == Action::Pause {
         Some(Key::ESCAPE)
     } else {
-        resolve(a.command())
+        a.commands().iter().find_map(|c| resolve(c))
     }
 }
 
@@ -160,14 +203,33 @@ pub(crate) fn frame(
     resolve: &mut dyn FnMut(&str) -> Option<Key>,
 ) -> TouchFrame {
     let (w, h) = size;
+    let was_menu = ctl.menu;
     ctl.menu = menu;
     ctl.reload_if_changed(dt);
     ctl.layout.fit(w, h);
     // Positions are logical (points); the UI and the camera work in physical pixels.
     let min_side = w.min(h).max(1.0);
     let layout = ctl.layout.clone();
-    let mut out = TouchFrame { events: Vec::new(), mouse: None };
+    let mut out = TouchFrame { events: Vec::new(), mouse: None, execs: Vec::new(), cheats: false };
     ctl.knob = None;
+    for k in std::mem::take(&mut ctl.pending_release) {
+        out.events.push(ev(k, KeyAction::Release, 0.0));
+    }
+    // A menu opening (or closing) mid-touch must not leave keys held: the matching release would
+    // arrive while the game no longer listens (the character kept walking by itself).
+    if menu != was_menu {
+        ctl.release_all();
+        for k in std::mem::take(&mut ctl.pending_release) {
+            out.events.push(ev(k, KeyAction::Release, 0.0));
+        }
+    }
+    if menu {
+        ctl.edit = false;
+    }
+    if ctl.edit {
+        edit_frame(ctl, touches, (w, h), &mut out);
+        return out;
+    }
 
     // Advance any in-flight multi-frame menu tap (Move -> Press -> Release across frames).
     if let Some(mut tap) = ctl.pending_tap.take() {
@@ -204,9 +266,27 @@ pub(crate) fn frame(
         };
         let mut f = Finger { zone, start: p, last: p, age: 0.0, key: None, held: Vec::new() };
         if let Zone::Button(a) = zone {
-            if let Some(k) = button_key(a, resolve) {
-                out.events.push(ev(k, KeyAction::Press, 0.0));
-                f.key = Some(k);
+            match a {
+                Action::Edit => {
+                    ctl.edit = true;
+                    ctl.selected = None;
+                    ctl.release_all();
+                    for k in std::mem::take(&mut ctl.pending_release) {
+                        out.events.push(ev(k, KeyAction::Release, 0.0));
+                    }
+                    return out;
+                }
+                Action::Cheats => out.cheats = true,
+                _ => {
+                    if let Some(k) = button_key(a, resolve) {
+                        out.events.push(ev(k, KeyAction::Press, 0.0));
+                        f.key = Some(k);
+                    } else if let Some(c) = a.commands().first() {
+                        if !a.is_hold() {
+                            out.execs.push(c);
+                        }
+                    }
+                }
             }
         }
         ctl.fingers.insert(t.id(), f);
@@ -302,6 +382,18 @@ pub(crate) fn frame(
             ctl.pending_tap = Some(PendingTap { pos, frame: 0 });
         }
     }
+    // Any finger we still track that is no longer down (a missed release event): let go of it.
+    let down: Vec<u64> = touches.iter().map(|t| t.id()).collect();
+    let stale: Vec<u64> = ctl.fingers.keys().copied().filter(|id| !down.contains(id)).collect();
+    for id in stale {
+        let Some(f) = ctl.fingers.remove(&id) else { continue };
+        if let Some(k) = f.key {
+            out.events.push(ev(k, KeyAction::Release, 0.0));
+        }
+        for (_, k) in f.held {
+            out.events.push(ev(k, KeyAction::Release, 0.0));
+        }
+    }
     // System-canceled touches (Control Center, edge swipes, alerts): release held inputs without tapping.
     let canceled: Vec<u64> = touches.iter_just_canceled().map(|t| t.id()).collect();
     for id in canceled {
@@ -316,14 +408,117 @@ pub(crate) fn frame(
     out
 }
 
+/// Layout editor: drag a control to move it, tap it to select, then use the toolbar to resize,
+/// hide or reset. Nothing reaches the game while it is on.
+fn edit_frame(ctl: &mut TouchCtl, touches: &Touches, size: (f32, f32), out: &mut TouchFrame) {
+    let _ = out;
+    let (w, h) = size;
+    let min_side = w.min(h).max(1.0);
+    let mut dirty = false;
+    for t in touches.iter_just_pressed() {
+        let p = t.position();
+        // Toolbar first.
+        let bar_r = ED_SIZE * min_side * 0.5;
+        let mut handled = false;
+        for (i, (_, bx)) in ED_BAR.iter().enumerate() {
+            let c = Vec2::new(bx * w, ED_Y * h);
+            if (p - c).length() <= bar_r * 1.2 {
+                handled = true;
+                match i {
+                    0 | 1 => {
+                        let f = if i == 0 { 0.9 } else { 1.1 };
+                        match ctl.selected {
+                            Some(Sel::Stick) => ctl.layout.scale_stick(f),
+                            Some(Sel::Button(a)) => ctl.layout.scale_button(a, f),
+                            None => {}
+                        }
+                        dirty = true;
+                    }
+                    2 => {
+                        ctl.layout = Layout::default();
+                        dirty = true;
+                    }
+                    3 => {
+                        if let Some(Sel::Button(a)) = ctl.selected {
+                            let vis = ctl.layout.button(a).is_some_and(|b| b.visible);
+                            ctl.layout.set_visible(a, !vis);
+                            dirty = true;
+                        }
+                    }
+                    _ => {
+                        ctl.edit = false;
+                        dirty = true;
+                    }
+                }
+                break;
+            }
+        }
+        if handled {
+            continue;
+        }
+        // Pick a control: buttons (hidden ones too, so they can be brought back) or the stick.
+        let mut best: Option<(Sel, f32)> = None;
+        for b in &ctl.layout.buttons {
+            let c = Vec2::new(b.x * w, b.y * h);
+            let d = (p - c).length();
+            if d <= b.size * min_side * 0.5 * 1.2 && best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((Sel::Button(b.action), d));
+            }
+        }
+        let sc = Vec2::new(ctl.layout.stick.x * w, ctl.layout.stick.y * h);
+        if best.is_none() && (p - sc).length() <= ctl.layout.stick.size * min_side * 0.5 {
+            best = Some((Sel::Stick, 0.0));
+        }
+        if let Some((sel, _)) = best {
+            ctl.selected = Some(sel);
+            ctl.drag = Some((t.id(), sel));
+        }
+    }
+    if let Some((id, sel)) = ctl.drag {
+        if let Some(t) = touches.iter().find(|t| t.id() == id) {
+            let p = t.position();
+            let (x, y) = (p.x / w, p.y / h);
+            match sel {
+                Sel::Stick => ctl.layout.move_stick(x, y),
+                Sel::Button(a) => {
+                    ctl.layout.set_position(a, x, y);
+                }
+            }
+        } else {
+            ctl.drag = None;
+            dirty = true;
+        }
+    }
+    if dirty {
+        ctl.layout.fit(w, h);
+        ctl.save_layout();
+        if let Some(path) = ctl_path_mtime() {
+            ctl.mtime = Some(path);
+        }
+    }
+}
+
+fn ctl_path_mtime() -> Option<std::time::SystemTime> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        std::fs::metadata(layout_path()?).ok()?.modified().ok()
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        None
+    }
+}
+
 // --- On-screen controls (Android only) -------------------------------------------------------
 
-/// What one overlay node draws: the stick ring, its knob (follows the thumb) or a button.
+/// What one overlay node draws: the stick ring, its knob (follows the thumb), a button or an
+/// editor toolbar button.
 #[derive(Component, Clone, Copy)]
 pub(crate) enum OverlayPart {
     Stick,
     Knob,
     Button(Action),
+    Bar(usize),
 }
 
 #[derive(Resource, Default)]
@@ -334,46 +529,33 @@ pub(crate) struct TouchOverlay {
 /// Knob diameter as a fraction of the ring (the knob image is half the ring image).
 const KNOB_RATIO: f32 = 0.5;
 
-/// Icon of each control, from the design in assets/touch. None: no icon, drawn as a labelled dot.
-fn icon(a: Action) -> Option<&'static str> {
-    Some(match a {
-        Action::Fire => "touch/disparar.png",
-        Action::AltFire => "touch/Alt.png",
-        Action::Reload => "touch/Recargar.png",
-        Action::Jump => "touch/saltar.png",
-        Action::Crouch => "touch/agacharse.png",
-        Action::Use => "touch/usar.png",
-        Action::Pause => "touch/pausa.png",
-        Action::Kick => "touch/Patear.png",
-        Action::NextWeapon => "touch/cambiar-arma.png",
-        Action::Holster | Action::PrevWeapon => return None,
-    })
-}
-
-fn label(a: Action) -> &'static str {
+/// Short label and colour of each round button.
+fn style(a: Action) -> (&'static str, Color) {
+    let c = |r: f32, g: f32, b: f32| Color::srgb(r, g, b);
     match a {
-        Action::Fire => "Disparar",
-        Action::AltFire => "Alt",
-        Action::Reload => "Recargar",
-        Action::Jump => "Saltar",
-        Action::Crouch => "Agachar",
-        Action::Use => "Usar",
-        Action::Pause => "Pausa",
-        Action::Holster => "Guardar",
-        Action::Kick => "Patear",
-        Action::NextWeapon => "Sig.",
-        Action::PrevWeapon => "Ant.",
+        Action::Fire => ("ATEŞ", c(0.80, 0.16, 0.14)),
+        Action::AltFire => ("ALT", c(0.85, 0.40, 0.12)),
+        Action::Reload => ("ŞARJ", c(0.30, 0.30, 0.35)),
+        Action::Jump => ("ZIPLA", c(0.16, 0.50, 0.80)),
+        Action::Crouch => ("ÇÖMEL", c(0.20, 0.40, 0.70)),
+        Action::Use => ("KULLAN", c(0.30, 0.30, 0.35)),
+        Action::Pause => ("II", c(0.30, 0.30, 0.36)),
+        Action::Holster => ("ELLER", c(0.40, 0.34, 0.20)),
+        Action::Kick => ("TEKME", c(0.70, 0.30, 0.55)),
+        Action::NextWeapon => ("SİLAH+", c(0.35, 0.35, 0.42)),
+        Action::PrevWeapon => ("SİLAH-", c(0.35, 0.35, 0.42)),
+        Action::Map => ("HARİTA", c(0.18, 0.55, 0.40)),
+        Action::QuickSave => ("KAYIT", c(0.20, 0.50, 0.30)),
+        Action::InvNext => ("EŞYA>", c(0.45, 0.35, 0.65)),
+        Action::UseItem => ("KULLAN", c(0.55, 0.30, 0.70)),
+        Action::Zipper => ("İŞE", c(0.80, 0.70, 0.15)),
+        Action::QuickHealth => ("CAN", c(0.20, 0.65, 0.30)),
+        Action::Cheats => ("HİLE", c(0.55, 0.15, 0.55)),
+        Action::Edit => ("DÜZEN", c(0.35, 0.35, 0.40)),
     }
 }
 
-fn spawn_part(
-    commands: &mut Commands,
-    assets: &AssetServer,
-    part: OverlayPart,
-    icon: Option<&'static str>,
-    text: &'static str,
-) {
-    // Los iconos son rombos: no llevan radio de borde, o se recortarían las esquinas.
+fn spawn_part(commands: &mut Commands, assets: &AssetServer, part: OverlayPart, icon: Option<&'static str>, text: &'static str, round: bool) {
     let node = Node {
         position_type: PositionType::Absolute,
         justify_content: JustifyContent::Center,
@@ -382,53 +564,31 @@ fn spawn_part(
     };
     match icon {
         Some(path) => {
-            commands.spawn((
-                part,
-                GlobalZIndex(1000),
-                node,
-                ImageNode::new(assets.load(path)),
-                BackgroundColor(Color::NONE),
-                Visibility::Hidden,
-            ));
+            commands.spawn((part, GlobalZIndex(1000), node, ImageNode::new(assets.load(path)), BackgroundColor(Color::NONE), Visibility::Hidden));
         }
         None => {
             let pill = Node {
-                border_radius: BorderRadius::all(Val::Px(12.0)),
-                border: UiRect::all(Val::Px(1.5)),
+                border_radius: BorderRadius::all(if round { Val::Percent(50.0) } else { Val::Px(12.0) }),
+                border: UiRect::all(Val::Px(2.5)),
                 ..node
             };
             commands
-                .spawn((
-                    part,
-                    GlobalZIndex(1000),
-                    pill,
-                    BackgroundColor(Color::srgba(0.08, 0.08, 0.12, 0.60)),
-                    BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.35)),
-                    Visibility::Hidden,
-                ))
+                .spawn((part, GlobalZIndex(1000), pill, BackgroundColor(Color::srgba(0.08, 0.08, 0.12, 0.6)), BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.55)), Visibility::Hidden))
                 .with_children(|p| {
-                    p.spawn((
-                        Text::new(text),
-                        TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() },
-                        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
-                    ));
+                    p.spawn((Text::new(text), TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() }, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95))));
                 });
         }
     }
 }
 
-/// Places a node centred at (x, y) of the screen, `size` of the height across, nudged by (dx, dy)
-/// in VMin units (so the knob moves in the same units as the ring).
+/// Places a node centred at (x, y) of the screen, `size` of the short side across, nudged by
+/// (dx, dy) in VMin units (so the knob moves in the same units as the ring).
 fn place(node: &mut Node, x: f32, y: f32, size: f32, dx: f32, dy: f32) {
     node.left = Val::Percent(x * 100.0);
     node.top = Val::Percent(y * 100.0);
     node.width = Val::VMin(size * 100.0);
     node.height = Val::VMin(size * 100.0);
-    node.margin = UiRect {
-        left: Val::VMin(-size * 50.0 + dx),
-        top: Val::VMin(-size * 50.0 + dy),
-        ..default()
-    };
+    node.margin = UiRect { left: Val::VMin(-size * 50.0 + dx), top: Val::VMin(-size * 50.0 + dy), ..default() };
 }
 
 /// Draws the stick ring with its knob, and the buttons, where the layout says. Hidden in menus.
@@ -437,49 +597,63 @@ pub(crate) fn overlay_system(
     assets: Res<AssetServer>,
     mut overlay: ResMut<TouchOverlay>,
     ctl: Res<TouchCtl>,
-    mut parts: Query<(&OverlayPart, &mut Node, &mut Visibility, Option<&mut ImageNode>, Option<&mut BackgroundColor>)>,
+    mut parts: Query<(&OverlayPart, &mut Node, &mut Visibility, Option<&mut ImageNode>, Option<&mut BackgroundColor>, Option<&mut BorderColor>)>,
 ) {
     if !cfg!(any(target_os = "android", target_os = "ios")) {
         return;
     }
     let l = &ctl.layout;
-    // Se crea (o se vuelve a crear) cuando no hay nodos: el juego borra sus entidades al cambiar de escena.
+    // The game deletes its entities on scene changes: respawn when there are no nodes.
     if parts.is_empty() {
         overlay.spawned = true;
         eprintln!("touch overlay: {} piezas", 2 + l.buttons.len());
-        spawn_part(&mut commands, &assets, OverlayPart::Stick, Some("touch/joystick-base.png"), "");
-        spawn_part(&mut commands, &assets, OverlayPart::Knob, Some("touch/joystick-adentro.png"), "");
+        spawn_part(&mut commands, &assets, OverlayPart::Stick, Some("touch/joystick-base.png"), "", false);
+        spawn_part(&mut commands, &assets, OverlayPart::Knob, Some("touch/joystick-adentro.png"), "", false);
         for b in &l.buttons {
-            spawn_part(&mut commands, &assets, OverlayPart::Button(b.action), icon(b.action), label(b.action));
+            spawn_part(&mut commands, &assets, OverlayPart::Button(b.action), None, style(b.action).0, true);
+        }
+        for (i, (t, _)) in ED_BAR.iter().enumerate() {
+            spawn_part(&mut commands, &assets, OverlayPart::Bar(i), None, t, true);
         }
     }
     let s = &l.stick;
-    // Knob offset: the thumb's deflection, scaled to the ring radius (stick.size * 50 VMin).
     let (ax, ay) = ctl.knob.unwrap_or((0.0, 0.0));
-    for (part, mut node, mut vis, image, bg) in &mut parts {
-        let (x, y, size, opacity, visible, dx, dy, tint) = match *part {
-            OverlayPart::Stick => (s.x, s.y, s.size, s.opacity, s.visible, 0.0, 0.0, Color::srgb(0.9, 0.9, 0.9)),
-            OverlayPart::Knob => {
-                let k = s.size * KNOB_RATIO;
-                (s.x, s.y, k, s.opacity, s.visible, ax * s.size * 50.0, ay * s.size * 50.0, Color::srgb(0.9, 0.9, 0.9))
-            }
+    for (part, mut node, mut vis, image, bg, border) in &mut parts {
+        let (x, y, size, opacity, visible, dx, dy) = match *part {
+            OverlayPart::Stick => (s.x, s.y, s.size, s.opacity, s.visible, 0.0, 0.0),
+            OverlayPart::Knob => (s.x, s.y, s.size * KNOB_RATIO, s.opacity, s.visible, ax * s.size * 50.0, ay * s.size * 50.0),
             OverlayPart::Button(a) => match l.button(a) {
-                Some(b) => (b.x, b.y, b.size, b.opacity, b.visible, 0.0, 0.0, Color::srgb(0.9, 0.5, 0.2)),
+                Some(b) => (b.x, b.y, b.size, b.opacity, b.visible || ctl.edit, 0.0, 0.0),
                 None => continue,
             },
+            OverlayPart::Bar(i) => (ED_BAR[i].1, ED_Y, ED_SIZE, 1.0, ctl.edit, 0.0, 0.0),
         };
         place(&mut node, x, y, size, dx, dy);
-        let show = visible && !ctl.menu;
+        let is_bar = matches!(*part, OverlayPart::Bar(_));
+        let show = visible && (!ctl.menu || is_bar && ctl.edit) && (!is_bar || ctl.edit);
         *vis = if show { Visibility::Visible } else { Visibility::Hidden };
+        let selected = ctl.edit
+            && match *part {
+                OverlayPart::Stick => ctl.selected == Some(Sel::Stick),
+                OverlayPart::Button(a) => ctl.selected == Some(Sel::Button(a)),
+                _ => false,
+            };
         if let Some(mut img) = image {
-            img.color = Color::srgba(1.0, 1.0, 1.0, (opacity * 0.85).clamp(0.2, 0.9));
+            img.color = Color::srgba(1.0, 1.0, 1.0, if selected { 1.0 } else { (opacity * 0.85).clamp(0.2, 0.9) });
             if let Some(mut bg) = bg {
-                // Never paint a solid square behind transparent PNG icons/joystick.
                 bg.0 = Color::NONE;
             }
         } else if let Some(mut bg) = bg {
-            let _ = tint;
-            bg.0 = Color::srgba(0.08, 0.08, 0.12, (opacity * 0.65).clamp(0.25, 0.75));
+            let base = match *part {
+                OverlayPart::Button(a) => style(a).1,
+                _ => Color::srgb(0.15, 0.15, 0.2),
+            };
+            let hidden_in_edit = ctl.edit && matches!(*part, OverlayPart::Button(a) if l.button(a).is_some_and(|b| !b.visible));
+            let a = if hidden_in_edit { 0.25 } else { (opacity * 0.75).clamp(0.3, 0.85) };
+            bg.0 = base.with_alpha(a);
+            if let Some(mut bc) = border {
+                *bc = BorderColor::all(if selected { Color::srgb(1.0, 0.9, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.55) });
+            }
         }
     }
 }
