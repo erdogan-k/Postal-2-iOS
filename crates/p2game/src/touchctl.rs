@@ -529,29 +529,54 @@ pub(crate) struct TouchOverlay {
 /// Knob diameter as a fraction of the ring (the knob image is half the ring image).
 const KNOB_RATIO: f32 = 0.5;
 
-/// Short label and colour of each round button.
+/// Single-colour icon of each round button (white on a dark disc).
 fn style(a: Action) -> (&'static str, Color) {
-    let c = |r: f32, g: f32, b: f32| Color::srgb(r, g, b);
-    match a {
-        Action::Fire => ("ATEŞ", c(0.80, 0.16, 0.14)),
-        Action::AltFire => ("ALT", c(0.85, 0.40, 0.12)),
-        Action::Reload => ("ŞARJ", c(0.30, 0.30, 0.35)),
-        Action::Jump => ("ZIPLA", c(0.16, 0.50, 0.80)),
-        Action::Crouch => ("ÇÖMEL", c(0.20, 0.40, 0.70)),
-        Action::Use => ("KULLAN", c(0.30, 0.30, 0.35)),
-        Action::Pause => ("II", c(0.30, 0.30, 0.36)),
-        Action::Holster => ("ELLER", c(0.40, 0.34, 0.20)),
-        Action::Kick => ("TEKME", c(0.70, 0.30, 0.55)),
-        Action::NextWeapon => ("SİLAH+", c(0.35, 0.35, 0.42)),
-        Action::PrevWeapon => ("SİLAH-", c(0.35, 0.35, 0.42)),
-        Action::Map => ("HARİTA", c(0.18, 0.55, 0.40)),
-        Action::QuickSave => ("KAYIT", c(0.20, 0.50, 0.30)),
-        Action::InvNext => ("EŞYA>", c(0.45, 0.35, 0.65)),
-        Action::UseItem => ("KULLAN", c(0.55, 0.30, 0.70)),
-        Action::Zipper => ("İŞE", c(0.80, 0.70, 0.15)),
-        Action::QuickHealth => ("CAN", c(0.20, 0.65, 0.30)),
-        Action::Cheats => ("HİLE", c(0.55, 0.15, 0.55)),
-        Action::Edit => ("DÜZEN", c(0.35, 0.35, 0.40)),
+    let g = match a {
+        Action::Fire => "ic/fire.png",
+        Action::AltFire => "ic/altfire.png",
+        Action::Reload => "ic/reload.png",
+        Action::Jump => "ic/jump.png",
+        Action::Crouch => "ic/crouch.png",
+        Action::Use => "ic/hand.png",
+        Action::Pause => "ic/pause.png",
+        Action::Holster => "ic/holster.png",
+        Action::Kick => "ic/kick.png",
+        Action::NextWeapon => "ic/next.png",
+        Action::PrevWeapon => "ic/prev.png",
+        Action::Map => "ic/map.png",
+        Action::QuickSave => "ic/save.png",
+        Action::InvNext => "ic/invnext.png",
+        Action::UseItem => "ic/useitem.png",
+        Action::Zipper => "ic/zipper.png",
+        Action::QuickHealth => "ic/health.png",
+        Action::Cheats => "ic/cheats.png",
+        Action::Edit => "ic/edit.png",
+    };
+    (g, Color::srgb(0.10, 0.10, 0.12))
+}
+
+fn icon_ref(a: Action) -> &'static str {
+    match style(a).0 {
+        "ic/fire.png" => "@ic/fire.png",
+        "ic/altfire.png" => "@ic/altfire.png",
+        "ic/reload.png" => "@ic/reload.png",
+        "ic/jump.png" => "@ic/jump.png",
+        "ic/crouch.png" => "@ic/crouch.png",
+        "ic/hand.png" => "@ic/hand.png",
+        "ic/pause.png" => "@ic/pause.png",
+        "ic/holster.png" => "@ic/holster.png",
+        "ic/kick.png" => "@ic/kick.png",
+        "ic/next.png" => "@ic/next.png",
+        "ic/prev.png" => "@ic/prev.png",
+        "ic/map.png" => "@ic/map.png",
+        "ic/save.png" => "@ic/save.png",
+        "ic/invnext.png" => "@ic/invnext.png",
+        "ic/useitem.png" => "@ic/useitem.png",
+        "ic/zipper.png" => "@ic/zipper.png",
+        "ic/health.png" => "@ic/health.png",
+        "ic/cheats.png" => "@ic/cheats.png",
+        "ic/edit.png" => "@ic/edit.png",
+        _ => "",
     }
 }
 
@@ -575,7 +600,11 @@ fn spawn_part(commands: &mut Commands, assets: &AssetServer, part: OverlayPart, 
             commands
                 .spawn((part, GlobalZIndex(1000), pill, BackgroundColor(Color::srgba(0.08, 0.08, 0.12, 0.6)), BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.55)), Visibility::Hidden))
                 .with_children(|p| {
-                    p.spawn((Text::new(text), TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() }, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95))));
+                    if let Some(path) = text.strip_prefix("@") {
+                        p.spawn((Node { width: Val::Percent(58.0), height: Val::Percent(58.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
+                    } else {
+                        p.spawn((Text::new(text), TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() }, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95))));
+                    }
                 });
         }
     }
@@ -610,7 +639,7 @@ pub(crate) fn overlay_system(
         spawn_part(&mut commands, &assets, OverlayPart::Stick, Some("touch/joystick-base.png"), "", false);
         spawn_part(&mut commands, &assets, OverlayPart::Knob, Some("touch/joystick-adentro.png"), "", false);
         for b in &l.buttons {
-            spawn_part(&mut commands, &assets, OverlayPart::Button(b.action), None, style(b.action).0, true);
+            spawn_part(&mut commands, &assets, OverlayPart::Button(b.action), None, icon_ref(b.action), true);
         }
         for (i, (t, _)) in ED_BAR.iter().enumerate() {
             spawn_part(&mut commands, &assets, OverlayPart::Bar(i), None, t, true);

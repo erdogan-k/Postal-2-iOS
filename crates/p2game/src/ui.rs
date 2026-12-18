@@ -186,6 +186,22 @@ pub(crate) fn ui_frame(
     }
     let had_touch_release = touched.events.iter().any(|e| e.key == p2input::Key::LEFT_MOUSE && e.action == p2input::Action::Release);
     events.extend(touched.events);
+    // Full-screen script screens (the map) close with their end key; a tap on one sends it.
+    if had_touch_release {
+        let vm = &sim.game.world.vm;
+        if let Some(pc) = sim.game.player_controller {
+            let screen = vm.get_prop(pc, "CurrentScreen").and_then(|v| v.as_obj()).filter(|&s| vm.get_prop(s, "bIsRunning").is_some_and(|v| v.as_bool()));
+            if let Some(s) = screen {
+                if let Some(uscript::vm::Value::Array(k)) = vm.get_prop(s, "EndKeys") {
+                    if let Some(k) = k.first() {
+                        let key = p2input::Key(k.as_int() as u8);
+                        events.push(p2input::bevy_map::InputEvent { key, action: p2input::Action::Press, delta: 0.0 });
+                        events.push(p2input::bevy_map::InputEvent { key, action: p2input::Action::Release, delta: 0.0 });
+                    }
+                }
+            }
+        }
+    }
     if let Some(p) = touched.mouse {
         mouse_pos = Some(p);
     }
