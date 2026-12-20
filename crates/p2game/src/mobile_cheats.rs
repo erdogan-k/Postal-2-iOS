@@ -42,10 +42,10 @@ pub(crate) fn open(commands: &mut Commands, god: bool) {
                     height: Val::Percent(14.0),
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
+                    border_radius: BorderRadius::all(px(5.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgb(0.28, 0.12, 0.12)),
-                BorderRadius::all(px(5.0)),
             )).with_children(|row| {
                 row.spawn((
                     Text::new(*label),
