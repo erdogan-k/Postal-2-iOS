@@ -132,12 +132,6 @@ impl TouchCtl {
         self.drag = None;
     }
 
-    pub(crate) fn take_releases(&mut self) -> Vec<InputEvent> {
-        std::mem::take(&mut self.pending_release)
-            .into_iter()
-            .map(|key| ev(key, KeyAction::Release, 0.0))
-            .collect()
-    }
 
     fn save_layout(&self) {
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -185,8 +179,6 @@ pub(crate) struct TouchFrame {
     pub(crate) mouse: Option<(f32, f32)>,
     /// Commands to run directly (tap buttons without a bound key).
     pub(crate) execs: Vec<&'static str>,
-    /// The cheat/dev menu button was tapped.
-    pub(crate) cheats: bool,
 }
 
 fn ev(key: Key, action: KeyAction, delta: f32) -> InputEvent {
@@ -220,7 +212,7 @@ pub(crate) fn frame(
     // Positions are logical (points); the UI and the camera work in physical pixels.
     let min_side = w.min(h).max(1.0);
     let layout = ctl.layout.clone();
-    let mut out = TouchFrame { events: Vec::new(), mouse: None, execs: Vec::new(), cheats: false };
+    let mut out = TouchFrame { events: Vec::new(), mouse: None, execs: Vec::new() };
     ctl.knob = None;
     for k in std::mem::take(&mut ctl.pending_release) {
         out.events.push(ev(k, KeyAction::Release, 0.0));
@@ -288,7 +280,10 @@ pub(crate) fn frame(
                     }
                     return out;
                 }
-                Action::Cheats => out.cheats = true,
+                Action::Cheats => {
+                    out.events.push(ev(Key::TILDE, KeyAction::Press, 0.0));
+                    out.events.push(ev(Key::TILDE, KeyAction::Release, 0.0));
+                }
                 _ => {
                     if let Some(k) = button_key(a, resolve) {
                         out.events.push(ev(k, KeyAction::Press, 0.0));
@@ -626,9 +621,22 @@ fn spawn_part(commands: &mut Commands, assets: &AssetServer, part: OverlayPart, 
                 .spawn((part, GlobalZIndex(1000), pill, BackgroundColor(Color::srgba(0.08, 0.08, 0.12, 0.6)), BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.55)), Visibility::Hidden))
                 .with_children(|p| {
                     if let Some(path) = text.strip_prefix("@") {
-                        p.spawn((OverlayChild, Node { width: Val::Percent(52.0), height: Val::Percent(52.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
+                        if matches!(part, OverlayPart::Button(Action::Cheats)) {
+                            p.spawn((
+                                OverlayChild,
+                                Text::new(">_"),
+                                TextFont { font_size: bevy::text::FontSize::Px(15.0), ..default() },
+                                TextColor(Color::srgb(0.45, 0.96, 0.96)),
+                            ));
+                        } else {
+                            p.spawn((OverlayChild, Node { width: Val::Percent(52.0), height: Val::Percent(52.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
+                        }
                         if let OverlayPart::Button(action) = part {
-                            let label = action.name().replace('_', " ").to_uppercase();
+                            let label = if action == Action::Cheats {
+                                "CONSOLE".to_string()
+                            } else {
+                                action.name().replace('_', " ").to_uppercase()
+                            };
                             p.spawn((
                                 OverlayChild,
                                 Text::new(label),

@@ -149,7 +149,6 @@ pub(crate) fn ui_frame(
     scroll: Res<AccumulatedMouseScroll>,
     touches: Res<bevy::input::touch::Touches>,
     mut touch: ResMut<crate::touchctl::TouchCtl>,
-    panels: Query<Entity, With<crate::mobile_cheats::Panel>>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
@@ -159,13 +158,6 @@ pub(crate) fn ui_frame(
         return;
     }
     let Ok(mut win) = windows.single_mut() else { return };
-    if cfg!(target_os = "ios") {
-        if let Ok(panel) = panels.single() {
-            touch.release_all();
-            crate::mobile_cheats::frame(panel, &touches, (win.width(), win.height()), &mut sim, &mut commands);
-            return;
-        }
-    }
     let _t = crate::window::SysTimer::new("ui_frame");
     let (w, h) = (win.physical_width().max(1) as i32, win.physical_height().max(1) as i32);
     let dt = time.delta_secs().clamp(0.0, 0.2);
@@ -195,21 +187,7 @@ pub(crate) fn ui_frame(
     let touched = crate::touchctl::frame(&mut touch, &touches, (win.width(), win.height()), capture.captured, dt, scale, &mut |c: &str| ui.front.command_key(c));
     let had_touch_ev = !touched.events.is_empty();
     if touched.cheats {
-        if cfg!(target_os = "ios") {
-            let god = crate::mobile_cheats::god_enabled(&sim);
-            crate::mobile_cheats::open(&mut commands, god);
-            touch.release_all();
-            let mut releases = touched.events;
-            releases.extend(touch.take_releases());
-            if !releases.is_empty() {
-                let _ = ui.front.frame(&mut sim.game, FrameInput {
-                    events: &releases, typed: &[], mouse: None, width: w, height: h, dt,
-                });
-            }
-            return;
-        } else {
-            crate::devmenu::DEV_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
+        crate::devmenu::DEV_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if !touched.execs.is_empty() {
         if let Some(pc) = sim.game.player_controller {
