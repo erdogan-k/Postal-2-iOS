@@ -75,6 +75,8 @@ pub(crate) struct TouchCtl {
     pub(crate) knob: Option<(f32, f32)>,
     /// True while a menu owns the input: the overlay is hidden then.
     pub(crate) menu: bool,
+    /// Show Back only in a submenu, never over the main menu.
+    pub(crate) menu_back: bool,
     /// Segundos hasta la próxima comprobación del archivo de diseño.
     reload_in: f32,
     /// Última fecha de modificación vista del archivo de diseño.
@@ -111,7 +113,7 @@ impl TouchCtl {
                 }
             }
         }
-        TouchCtl { layout, fingers: HashMap::new(), pending_tap: None, edit: false, selected: None, drag: None, pending_release: Vec::new(), knob: None, menu: false, reload_in: 0.0, mtime: None }
+        TouchCtl { layout, fingers: HashMap::new(), pending_tap: None, edit: false, selected: None, drag: None, pending_release: Vec::new(), knob: None, menu: false, menu_back: false, reload_in: 0.0, mtime: None }
     }
 }
 
@@ -255,7 +257,7 @@ pub(crate) fn frame(
     // New fingers: which zone they start in.
     for t in touches.iter_just_pressed() {
         let p = t.position();
-        let zone = if menu && p.x < w * 0.15 && p.y < h * 0.20 {
+        let zone = if menu && ctl.menu_back && p.x < w * 0.15 && p.y < h * 0.20 {
             Zone::MenuBack
         } else if menu {
             out.mouse = Some((p.x * scale, p.y * scale));
@@ -672,12 +674,12 @@ pub(crate) fn overlay_system(
                 None => continue,
             },
             OverlayPart::Bar(i) => (ED_BAR[i].1, ED_Y, ED_SIZE, 1.0, ctl.edit, 0.0, 0.0),
-            OverlayPart::MenuBack => (0.075, 0.10, 0.15, 1.0, ctl.menu, 0.0, 0.0),
+            OverlayPart::MenuBack => (0.075, 0.10, 0.15, 1.0, ctl.menu_back, 0.0, 0.0),
         };
         place(&mut node, x, y, size, dx, dy);
         let is_bar = matches!(*part, OverlayPart::Bar(_));
         let show = if matches!(*part, OverlayPart::MenuBack) {
-            ctl.menu
+            ctl.menu_back
         } else {
             visible && (!ctl.menu || is_bar && ctl.edit) && (!is_bar || ctl.edit)
         };

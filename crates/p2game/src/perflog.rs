@@ -86,7 +86,7 @@ pub(crate) fn perf_system(
     mut commands: Commands,
     time: Res<Time>,
     mut st: ResMut<PerfState>,
-    mut texts: Query<&mut Text, With<FpsText>>,
+    mut texts: Query<(&mut Text, &mut Visibility), With<FpsText>>,
     overlay: Query<&Visibility, With<crate::touchctl::OverlayPart>>,
     meshes: Query<&Visibility, bevy::ecs::query::Or<(bevy::prelude::With<Mesh3d>, bevy::prelude::With<Mesh2d>)>>,
     touch: Res<crate::touchctl::TouchCtl>,
@@ -111,7 +111,11 @@ pub(crate) fn perf_system(
                 ..default()
             },
             GlobalZIndex(1001),
+            if touch.menu { Visibility::Hidden } else { Visibility::Visible },
         ));
+    }
+    for (_, mut visibility) in &mut texts {
+        *visibility = if touch.menu { Visibility::Hidden } else { Visibility::Visible };
     }
 
     let dt_ms = time.delta_secs() * 1000.0;
@@ -124,7 +128,7 @@ pub(crate) fn perf_system(
         let fps = st.frames as f32 * 1000.0 / st.acc_ms;
         let avg = st.total_ms / st.frames as f32;
         let worst = st.worst_ms;
-        for mut t in &mut texts {
+        for (mut t, _) in &mut texts {
             *t = Text::new(format!("{fps:.0} fps  {avg:.1} ms  peor {worst:.0} ms"));
         }
         // Nodos del overlay táctil: visibles/total (para saber si se dibujan).
