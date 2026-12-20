@@ -186,9 +186,6 @@ pub(crate) fn ui_frame(
     let scale = win.physical_width() as f32 / win.width().max(1.0);
     let touched = crate::touchctl::frame(&mut touch, &touches, (win.width(), win.height()), capture.captured, dt, scale, &mut |c: &str| ui.front.command_key(c));
     let had_touch_ev = !touched.events.is_empty();
-    if touched.cheats {
-        crate::devmenu::DEV_TOGGLE.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
     if !touched.execs.is_empty() {
         if let Some(pc) = sim.game.player_controller {
             for c in &touched.execs {
