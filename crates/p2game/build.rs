@@ -1,4 +1,4 @@
-//! Embeds the app icon (res/app.ico, original rust-gear art from tools/release/make_icon.ps1) into
+//! Embeds the desktop app icon (res/app.ico) into
 //! the Windows exe. Uses llvm-windres / windres from PATH; without one the exe just has no icon.
 
 fn main() {
