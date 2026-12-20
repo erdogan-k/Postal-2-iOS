@@ -607,6 +607,7 @@ fn icon_ref(a: Action) -> &'static str {
 fn spawn_part(commands: &mut Commands, assets: &AssetServer, part: OverlayPart, icon: Option<&'static str>, text: &'static str, round: bool) {
     let node = Node {
         position_type: PositionType::Absolute,
+        flex_direction: FlexDirection::Column,
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
         ..default()
@@ -625,7 +626,16 @@ fn spawn_part(commands: &mut Commands, assets: &AssetServer, part: OverlayPart, 
                 .spawn((part, GlobalZIndex(1000), pill, BackgroundColor(Color::srgba(0.08, 0.08, 0.12, 0.6)), BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.55)), Visibility::Hidden))
                 .with_children(|p| {
                     if let Some(path) = text.strip_prefix("@") {
-                        p.spawn((OverlayChild, Node { width: Val::Percent(68.0), height: Val::Percent(68.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
+                        p.spawn((OverlayChild, Node { width: Val::Percent(52.0), height: Val::Percent(52.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
+                        if let OverlayPart::Button(action) = part {
+                            let label = action.name().replace('_', " ").to_uppercase();
+                            p.spawn((
+                                OverlayChild,
+                                Text::new(label),
+                                TextFont { font_size: bevy::text::FontSize::Px(8.0), ..default() },
+                                TextColor(Color::srgb(0.88, 0.95, 1.0)),
+                            ));
+                        }
                     } else {
                         p.spawn((OverlayChild, Text::new(text), TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() }, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95))));
                     }
