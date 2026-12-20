@@ -618,14 +618,14 @@ fn spawn_part(commands: &mut Commands, assets: &AssetServer, part: OverlayPart, 
         None => {
             let pill = Node {
                 border_radius: BorderRadius::all(if round { Val::Percent(50.0) } else { Val::Px(12.0) }),
-                border: UiRect::all(Val::Px(2.5)),
+                border: UiRect::all(Val::Px(2.0)),
                 ..node
             };
             commands
                 .spawn((part, GlobalZIndex(1000), pill, BackgroundColor(Color::srgba(0.08, 0.08, 0.12, 0.6)), BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.55)), Visibility::Hidden))
                 .with_children(|p| {
                     if let Some(path) = text.strip_prefix("@") {
-                        p.spawn((OverlayChild, Node { width: Val::Percent(58.0), height: Val::Percent(58.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
+                        p.spawn((OverlayChild, Node { width: Val::Percent(68.0), height: Val::Percent(68.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
                     } else {
                         p.spawn((OverlayChild, Text::new(text), TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() }, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95))));
                     }
@@ -703,15 +703,22 @@ pub(crate) fn overlay_system(
                 bg.0 = Color::NONE;
             }
         } else if let Some(mut bg) = bg {
-            let base = match *part {
-                OverlayPart::Button(a) => style(a).1,
-                _ => Color::srgb(0.15, 0.15, 0.2),
+            let pressed = match *part {
+                OverlayPart::Button(a) => ctl.fingers.values().any(|f| matches!(f.zone, Zone::Button(b) if a == b)),
+                _ => false,
             };
+            let base = if pressed { Color::srgb(0.10, 0.48, 0.52) } else { Color::srgb(0.07, 0.10, 0.14) };
             let hidden_in_edit = ctl.edit && matches!(*part, OverlayPart::Button(a) if l.button(a).is_some_and(|b| !b.visible));
-            let a = if hidden_in_edit { 0.25 } else { (opacity * 0.75).clamp(0.3, 0.85) };
+            let a = if hidden_in_edit { 0.25 } else if pressed { 0.95 } else { (opacity * 0.95).clamp(0.4, 0.9) };
             bg.0 = base.with_alpha(a);
             if let Some(mut bc) = border {
-                *bc = BorderColor::all(if selected { Color::srgb(1.0, 0.9, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.55) });
+                *bc = BorderColor::all(if selected {
+                    Color::srgb(1.0, 0.78, 0.30)
+                } else if pressed {
+                    Color::srgb(0.45, 0.96, 0.96)
+                } else {
+                    Color::srgba(0.78, 0.87, 0.94, 0.72)
+                });
             }
         }
     }
