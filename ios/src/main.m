@@ -8,6 +8,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 #include <unistd.h>
 #import "p2ios.h"
 
@@ -252,6 +253,8 @@ static BOOL p2_has_game_data(void) {
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        // Resolve Bevy's bundled assets from the application bundle on iOS.
+        setenv("BEVY_ASSET_ROOT", NSBundle.mainBundle.bundlePath.fileSystemRepresentation, 1);
         p2_install_crash_handlers();
         p2_ensure_placeholder_folder();
         if (p2_has_game_data()) {

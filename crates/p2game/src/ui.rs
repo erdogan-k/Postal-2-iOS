@@ -63,6 +63,18 @@ pub(crate) fn install(app: &mut App, sim: &mut Sim, game_root: &std::path::Path)
         .add_systems(bevy::prelude::Update, crate::perflog::perf_system)
         .add_systems(bevy::prelude::Update, crate::perflog::render_tune);
     app.add_plugins(CanvasPlugin { lib, clear: None }).insert_non_send(UiState { front, smoke, shots: Vec::new() });
+    // Draw touch controls after the canvas and all gameplay cameras.
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        app.world_mut().spawn((
+            Camera2d,
+            Camera { order: 1000, clear_color: bevy::camera::ClearColorConfig::None, ..default() },
+            // UI cameras also render 2D meshes. Keep the game canvas on its
+            // own camera so menus are not drawn a second time at another scale.
+            bevy::camera::visibility::RenderLayers::layer(31),
+            bevy::ui::IsDefaultUiCamera,
+            Msaa::Off,
+        ));
+    }
     // PRUEBA (Android/iOS): cámara de limpieza. Las cámaras 3D y de lienzo no borran el fondo, así que
     // sin esto cada frame se dibuja encima del anterior. Esta cámara (orden -2) borra a negro y no
     // dibuja nada (capa 31 vacía), y siempre va antes que las demás. When SkyCamera (order -1) is
@@ -220,6 +232,11 @@ pub(crate) fn ui_frame(
         (None, None)
     };
     let out = ui.front.frame(&mut sim.game, FrameInput { events: &events, typed: &typed, mouse: mouse_pos, width: w, height: h, dt });
+    touch.menu_back = out.menu_up && ui.front.root().and_then(|root| {
+        let vm = &sim.game.world.vm;
+        vm.get_prop(root, "MyMenu").and_then(|v| v.as_obj())
+            .map(|o| vm.classes[vm.objects[o].class].name.as_str())
+    }).is_some_and(|name| !name.eq_ignore_ascii_case("MenuMain") && !name.eq_ignore_ascii_case("AWMainMenu"));
     #[cfg(any(target_os = "android", target_os = "ios"))]
     if had_touch_release && out.menu_up {
         let vm = &mut sim.game.world.vm;
