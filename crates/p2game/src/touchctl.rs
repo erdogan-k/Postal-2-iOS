@@ -24,6 +24,7 @@ const TAP_MAX_SECS: f32 = 0.5;
 
 #[derive(Clone, Copy)]
 enum Zone {
+    MenuBack,
     Button(Action),
     Stick,
     Look,
@@ -254,7 +255,9 @@ pub(crate) fn frame(
     // New fingers: which zone they start in.
     for t in touches.iter_just_pressed() {
         let p = t.position();
-        let zone = if menu {
+        let zone = if menu && p.x < w * 0.15 && p.y < h * 0.20 {
+            Zone::MenuBack
+        } else if menu {
             out.mouse = Some((p.x * scale, p.y * scale));
             Zone::Look
         } else if let Some(a) = layout.hit(p.x, p.y, w, h) {
@@ -354,7 +357,7 @@ pub(crate) fn frame(
                     }
                 }
             }
-            Zone::Button(_) => {}
+            Zone::Button(_) | Zone::MenuBack => {}
         }
         f.last = p;
     }
@@ -368,6 +371,13 @@ pub(crate) fn frame(
         }
         for (_, k) in f.held {
             out.events.push(ev(k, KeyAction::Release, 0.0));
+        }
+        if menu && matches!(f.zone, Zone::MenuBack) {
+            if (f.last - f.start).length() <= TAP_SLOP_PX && f.age <= TAP_MAX_SECS {
+                out.events.push(ev(Key::ESCAPE, KeyAction::Press, 0.0));
+                out.events.push(ev(Key::ESCAPE, KeyAction::Release, 0.0));
+            }
+            continue;
         }
         if menu && (f.last - f.start).length() <= TAP_SLOP_PX && f.age <= TAP_MAX_SECS {
             let pos = (f.last.x * scale, f.last.y * scale);
@@ -519,7 +529,12 @@ pub(crate) enum OverlayPart {
     Knob,
     Button(Action),
     Bar(usize),
+    MenuBack,
 }
+
+/// Touch button children survive level teardown along with their parents.
+#[derive(Component)]
+pub(crate) struct OverlayChild;
 
 #[derive(Resource, Default)]
 pub(crate) struct TouchOverlay {
@@ -601,9 +616,9 @@ fn spawn_part(commands: &mut Commands, assets: &AssetServer, part: OverlayPart, 
                 .spawn((part, GlobalZIndex(1000), pill, BackgroundColor(Color::srgba(0.08, 0.08, 0.12, 0.6)), BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.55)), Visibility::Hidden))
                 .with_children(|p| {
                     if let Some(path) = text.strip_prefix("@") {
-                        p.spawn((Node { width: Val::Percent(58.0), height: Val::Percent(58.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
+                        p.spawn((OverlayChild, Node { width: Val::Percent(58.0), height: Val::Percent(58.0), ..default() }, ImageNode::new(assets.load(format!("touch/{path}")))));
                     } else {
-                        p.spawn((Text::new(text), TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() }, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95))));
+                        p.spawn((OverlayChild, Text::new(text), TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() }, TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95))));
                     }
                 });
         }
@@ -641,6 +656,7 @@ pub(crate) fn overlay_system(
         for b in &l.buttons {
             spawn_part(&mut commands, &assets, OverlayPart::Button(b.action), None, icon_ref(b.action), true);
         }
+        spawn_part(&mut commands, &assets, OverlayPart::MenuBack, None, "BACK", false);
         for (i, (t, _)) in ED_BAR.iter().enumerate() {
             spawn_part(&mut commands, &assets, OverlayPart::Bar(i), None, t, true);
         }
@@ -656,10 +672,15 @@ pub(crate) fn overlay_system(
                 None => continue,
             },
             OverlayPart::Bar(i) => (ED_BAR[i].1, ED_Y, ED_SIZE, 1.0, ctl.edit, 0.0, 0.0),
+            OverlayPart::MenuBack => (0.075, 0.10, 0.15, 1.0, ctl.menu, 0.0, 0.0),
         };
         place(&mut node, x, y, size, dx, dy);
         let is_bar = matches!(*part, OverlayPart::Bar(_));
-        let show = visible && (!ctl.menu || is_bar && ctl.edit) && (!is_bar || ctl.edit);
+        let show = if matches!(*part, OverlayPart::MenuBack) {
+            ctl.menu
+        } else {
+            visible && (!ctl.menu || is_bar && ctl.edit) && (!is_bar || ctl.edit)
+        };
         *vis = if show { Visibility::Visible } else { Visibility::Hidden };
         let selected = ctl.edit
             && match *part {

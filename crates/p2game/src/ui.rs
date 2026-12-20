@@ -63,6 +63,15 @@ pub(crate) fn install(app: &mut App, sim: &mut Sim, game_root: &std::path::Path)
         .add_systems(bevy::prelude::Update, crate::perflog::perf_system)
         .add_systems(bevy::prelude::Update, crate::perflog::render_tune);
     app.add_plugins(CanvasPlugin { lib, clear: None }).insert_non_send(UiState { front, smoke, shots: Vec::new() });
+    // Draw touch controls after the canvas and all gameplay cameras.
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        app.world_mut().spawn((
+            Camera2d,
+            Camera { order: 1000, clear_color: bevy::camera::ClearColorConfig::None, ..default() },
+            bevy::ui::IsDefaultUiCamera,
+            Msaa::Off,
+        ));
+    }
     // PRUEBA (Android/iOS): cámara de limpieza. Las cámaras 3D y de lienzo no borran el fondo, así que
     // sin esto cada frame se dibuja encima del anterior. Esta cámara (orden -2) borra a negro y no
     // dibuja nada (capa 31 vacía), y siempre va antes que las demás. When SkyCamera (order -1) is

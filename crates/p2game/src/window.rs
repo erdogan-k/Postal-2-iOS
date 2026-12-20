@@ -443,6 +443,7 @@ fn tag_level_entities(
             Without<LevelEntity>,
             Without<bevy::ecs::resource::IsResource>,
             Without<crate::touchctl::OverlayPart>,
+            Without<crate::touchctl::OverlayChild>,
             Without<crate::perflog::FpsText>,
         ),
     >,

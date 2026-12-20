@@ -102,7 +102,9 @@ pub fn write_save_with(game: &Game, slot_name: &str, use_cache: bool) -> (Vec<u8
     let mut st = SaveStats::default();
     let mut w = PackageWriter::new();
     let mut sidecar = String::new();
-    sidecar += &format!("map={}\n", game.level.map.name);
+    // After loading, level.map is the save package. Keep the original map name
+    // so subsequent saves can restore its terrain and collision geometry.
+    sidecar += &format!("map={}\n", game.host.map_name.borrow().as_str());
 
     // Objects to write: LevelInfo, MyLevel, actors, then referenced non-actor objects.
     let mut order: Vec<ObjId> = Vec::new();
@@ -719,18 +721,26 @@ fn decode_value(vm: &mut Vm, s: &str, by_name: &HashMap<String, ObjId>) -> Value
 
 /// Instantiates a save package into `game`'s VM, replacing the current level. The map the save
 /// was made in supplies the navigation network and static world (`map_pkg`).
-pub fn load_into(game: &mut Game, save: std::sync::Arc<Package>, sidecar_path: Option<&Path>) -> LoadStats {
+pub fn load_into(game: &mut Game, save: std::sync::Arc<Package>, sidecar_path: Option<&Path>) -> Result<LoadStats, String> {
     load_into_with(game, save, sidecar_path, true)
 }
 
 /// [`load_into`] with control over the `PostLoadGame` events (off: the raw restored state, for
 /// round-trip comparisons).
-pub fn load_into_with(game: &mut Game, save: std::sync::Arc<Package>, sidecar_path: Option<&Path>, post_load: bool) -> LoadStats {
+pub fn load_into_with(game: &mut Game, save: std::sync::Arc<Package>, sidecar_path: Option<&Path>, post_load: bool) -> Result<LoadStats, String> {
     let sc = sidecar_path.map(read_sidecar).unwrap_or_default();
     let mut st = LoadStats::default();
     // The map: sidecar, else LevelInfo.Title / Level URL; geometry and nav come from it.
     let map_name = sc.map.clone().or_else(|| level_url_map(&save)).unwrap_or_default();
     st.map = map_name.clone();
+    // Resolve the original map before mutating the current world. The save
+    // package alone does not contain the terrain or its collision geometry.
+    let map_pkg = game.world.files.path(&map_name)
+        .and_then(|p| Package::open(p).ok())
+        .map(std::sync::Arc::new)
+        .or_else(|| game.host.map.borrow().as_ref()
+            .filter(|m| m.name.eq_ignore_ascii_case(&map_name)).cloned())
+        .ok_or_else(|| format!("original map '{map_name}' not found; load canceled"))?;
     let vm = &mut game.world.vm;
     vm.truncate_objects(game.level.base_objects);
     vm.actors.clear();
@@ -792,10 +802,9 @@ pub fn load_into_with(game: &mut Game, save: std::sync::Arc<Package>, sidecar_pa
         }
     }
     // Hand the level to the game: nav from the original map when available.
-    let map_pkg = game.world.files.path(&map_name).and_then(|p| Package::open(p).ok()).map(std::sync::Arc::new);
-    install_loaded_level(game, lv, map_pkg);
+    install_loaded_level(game, lv, Some(map_pkg));
     if !post_load {
-        return st;
+        return Ok(st);
     }
     // PostLoadGame on every actor.
     let vm = &mut game.world.vm;
@@ -808,7 +817,7 @@ pub fn load_into_with(game: &mut Game, save: std::sync::Arc<Package>, sidecar_pa
     let host = game.host.clone();
     host.restore_attachments(&game.world.vm);
     host.update_attachments(&mut game.world.vm);
-    st
+    Ok(st)
 }
 
 fn disabled_mask() -> u64 {
@@ -908,7 +917,7 @@ pub fn load_file(game: &mut Game, path: &Path) -> Result<LoadStats, String> {
 pub fn load_file_with(game: &mut Game, path: &Path, post_load: bool) -> Result<LoadStats, String> {
     let pkg = Package::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let side = path.with_extension("p2r");
-    Ok(load_into_with(game, std::sync::Arc::new(pkg), side.is_file().then_some(side.as_path()), post_load))
+    load_into_with(game, std::sync::Arc::new(pkg), side.is_file().then_some(side.as_path()), post_load)
 }
 
 fn write_slot_info(dir: &Path, slot: i32, name: &str, game: &Game) {
