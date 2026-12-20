@@ -30,6 +30,14 @@ jobs:
           sudo /tmp/xcodegen/xcodegen/install.sh
           xcodegen --version
 
+      - name: Resolve workspace lockfile
+        run: cargo metadata --format-version 1 --filter-platform aarch64-apple-ios > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resolved-cargo-lock
+          path: Cargo.lock
+
       - name: Build Rust static library (aarch64-apple-ios)
         run: |
           cargo build --locked --profile qa -p p2ios --lib --target aarch64-apple-ios
