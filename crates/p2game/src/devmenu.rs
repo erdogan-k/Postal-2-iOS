@@ -1011,6 +1011,44 @@ fn ray_cylinder(o: Vec3, d: Vec3, c: Vec3, r: f32, h: f32) -> Option<f32> {
 // Actions (run with the VM)
 // ---------------------------------------------------------------------------------------------
 
+pub(crate) fn mobile_action(vm: &mut Vm, pc: ObjId, index: usize) {
+    let pawn = obj(vm, pc, "Pawn");
+    match index {
+        0 => {
+            let enabled = vm.get_prop(pc, "bGodMode").is_some_and(|v| v.as_bool());
+            vm.set_prop(pc, "bGodMode", Value::Bool(!enabled));
+        }
+        1 => {
+            if let Some(p) = pawn {
+                let health = vm.get_prop(p, "HealthMax").map(|v| v.as_float()).unwrap_or(100.0).max(100.0);
+                vm.set_prop(p, "Health", Value::Int(health as i32));
+            }
+        }
+        2 => {
+            if let Some(p) = pawn {
+                vm.set_prop(p, "bCollideWorld", Value::Bool(true));
+                set_collision(vm, p, true);
+                vm.set_prop(p, "UnderWaterTime", Value::Float(-1.0));
+                vm.set_prop(pc, "bCheatFlying", Value::Bool(true));
+                let _ = vm.goto_state(pc, "PlayerFlying", "");
+                call(vm, p, "SetPhysics", vec![Value::Byte(4)]);
+            }
+        }
+        3 => {
+            if let Some(p) = pawn {
+                vm.set_prop(pc, "bCheatFlying", Value::Bool(false));
+                vm.set_prop(p, "bCollideWorld", Value::Bool(true));
+                set_collision(vm, p, true);
+                call(vm, p, "SetPhysics", vec![Value::Byte(2)]);
+                if vm.call_event(pc, "ClientReStart", vec![]).is_err() {
+                    let _ = vm.goto_state(pc, "PlayerWalking", "");
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn obj(vm: &Vm, o: ObjId, p: &str) -> Option<ObjId> {
     vm.get_prop(o, p).and_then(|v| v.as_obj()).filter(|&x| vm.objects.get(x).is_some_and(|x| !x.deleted))
 }

@@ -42,6 +42,8 @@ mod dynmesh;
 mod smoke;
 #[path = "../../p2game/src/ui.rs"]
 mod ui;
+#[path = "../../p2game/src/mobile_cheats.rs"]
+mod mobile_cheats;
 #[path = "../../p2game/src/touchctl.rs"]
 mod touchctl;
 #[path = "../../p2game/src/perflog.rs"]

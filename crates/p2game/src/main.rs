@@ -54,6 +54,8 @@ mod dynmesh;
 mod smoke;
 #[cfg(feature = "window")]
 mod ui;
+#[cfg(feature = "window")]
+mod mobile_cheats;
 mod touchctl;
 mod perflog;
 use p2game::envflags;

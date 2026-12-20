@@ -132,6 +132,13 @@ impl TouchCtl {
         self.drag = None;
     }
 
+    pub(crate) fn take_releases(&mut self) -> Vec<InputEvent> {
+        std::mem::take(&mut self.pending_release)
+            .into_iter()
+            .map(|key| ev(key, KeyAction::Release, 0.0))
+            .collect()
+    }
+
     fn save_layout(&self) {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         if let Some(path) = layout_path() {
