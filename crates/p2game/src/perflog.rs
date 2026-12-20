@@ -87,8 +87,8 @@ pub(crate) fn perf_system(
     time: Res<Time>,
     mut st: ResMut<PerfState>,
     mut texts: Query<(&mut Text, &mut Visibility), With<FpsText>>,
-    overlay: Query<&Visibility, With<crate::touchctl::OverlayPart>>,
-    meshes: Query<&Visibility, bevy::ecs::query::Or<(bevy::prelude::With<Mesh3d>, bevy::prelude::With<Mesh2d>)>>,
+    overlay: Query<&Visibility, (With<crate::touchctl::OverlayPart>, Without<FpsText>)>,
+    meshes: Query<&Visibility, (bevy::ecs::query::Or<(With<Mesh3d>, With<Mesh2d>)>, Without<FpsText>)>,
     touch: Res<crate::touchctl::TouchCtl>,
 ) {
     if !cfg!(any(target_os = "android", target_os = "ios")) {
