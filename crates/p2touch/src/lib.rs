@@ -412,6 +412,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn touch_centers_match_layout_on_different_screen_shapes() {
+        for (w, h) in [(844.0, 390.0), (932.0, 430.0), (667.0, 375.0), (1024.0, 768.0)] {
+            let mut layout = Layout::default();
+            layout.buttons.retain(|b| b.action == Action::Jump);
+            layout.fit(w, h);
+            let button = layout.button(Action::Jump).unwrap();
+            assert_eq!(layout.hit(button.x * w, button.y * h, w, h), Some(Action::Jump));
+        }
+    }
+
+    #[test]
     fn default_round_trips_through_text() {
         let original = Layout::default();
         let parsed = Layout::from_text(&original.to_text()).expect("parse");

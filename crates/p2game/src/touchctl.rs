@@ -654,12 +654,15 @@ fn spawn_part(commands: &mut Commands, assets: &AssetServer, part: OverlayPart, 
 
 /// Places a node centred at (x, y) of the screen, `size` of the short side across, nudged by
 /// (dx, dy) in VMin units (so the knob moves in the same units as the ring).
-fn place(node: &mut Node, x: f32, y: f32, size: f32, dx: f32, dy: f32) {
-    node.left = Val::Percent(x * 100.0);
-    node.top = Val::Percent(y * 100.0);
-    node.width = Val::VMin(size * 100.0);
-    node.height = Val::VMin(size * 100.0);
-    node.margin = UiRect { left: Val::VMin(-size * 50.0 + dx), top: Val::VMin(-size * 50.0 + dy), ..default() };
+fn place(node: &mut Node, x: f32, y: f32, size: f32, dx: f32, dy: f32, w: f32, h: f32) {
+    // Touch positions and window dimensions are in logical points on every iOS device.
+    let side = w.min(h);
+    let diameter = size * side;
+    node.left = Val::Px(x * w - diameter * 0.5 + dx * side / 100.0);
+    node.top = Val::Px(y * h - diameter * 0.5 + dy * side / 100.0);
+    node.width = Val::Px(diameter);
+    node.height = Val::Px(diameter);
+    node.margin = UiRect::ZERO;
 }
 
 /// Draws the stick ring with its knob, and the buttons, where the layout says. Hidden in menus.
@@ -668,11 +671,15 @@ pub(crate) fn overlay_system(
     assets: Res<AssetServer>,
     mut overlay: ResMut<TouchOverlay>,
     ctl: Res<TouchCtl>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut parts: Query<(&OverlayPart, &mut Node, &mut Visibility, Option<&mut ImageNode>, Option<&mut BackgroundColor>, Option<&mut BorderColor>)>,
 ) {
     if !cfg!(any(target_os = "android", target_os = "ios")) {
         return;
     }
+    let Ok(window) = windows.single() else { return };
+    let (w, h) = (window.width(), window.height());
+    if w <= 0.0 || h <= 0.0 { return; }
     let l = &ctl.layout;
     // The game deletes its entities on scene changes: respawn when there are no nodes.
     if parts.is_empty() {
@@ -701,7 +708,7 @@ pub(crate) fn overlay_system(
             OverlayPart::Bar(i) => (ED_BAR[i].1, ED_Y, ED_SIZE, 1.0, ctl.edit, 0.0, 0.0),
             OverlayPart::MenuBack => (0.075, 0.10, 0.15, 1.0, ctl.menu_back, 0.0, 0.0),
         };
-        place(&mut node, x, y, size, dx, dy);
+        place(&mut node, x, y, size, dx, dy, w, h);
         let is_bar = matches!(*part, OverlayPart::Bar(_));
         let show = if matches!(*part, OverlayPart::MenuBack) {
             ctl.menu_back
