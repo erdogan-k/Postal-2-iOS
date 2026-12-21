@@ -120,6 +120,11 @@ impl TouchCtl {
 impl TouchCtl {
     /// Drops every finger and queues the release of whatever they held (travel, reload, menus).
     pub(crate) fn release_all(&mut self) {
+        if let Some(tap) = self.pending_tap.take() {
+            if tap.frame >= 1 {
+                self.pending_release.push(Key::LEFT_MOUSE);
+            }
+        }
         for (_, f) in self.fingers.drain() {
             if let Some(k) = f.key {
                 self.pending_release.push(k);
@@ -208,10 +213,10 @@ pub(crate) fn frame(
     let was_menu = ctl.menu;
     ctl.menu = menu;
     ctl.reload_if_changed(dt);
-    ctl.layout.fit(w, h);
     // Positions are logical (points); the UI and the camera work in physical pixels.
     let min_side = w.min(h).max(1.0);
-    let layout = ctl.layout.clone();
+    let mut layout = ctl.layout.clone();
+    layout.fit(w, h);
     let mut out = TouchFrame { events: Vec::new(), mouse: None, execs: Vec::new() };
     ctl.knob = None;
     for k in std::mem::take(&mut ctl.pending_release) {
@@ -314,7 +319,11 @@ pub(crate) fn frame(
                         let g = layout.look_sensitivity;
                         // On iOS we lower UIView.contentScaleFactor (e.g. 3.0 -> 1.5) to cut GPU
                         // fillrate; keep camera look delta independent of render scale.
-                        let look_scale = if cfg!(target_os = "ios") { 3.0 } else { scale };
+                        let look_scale = if cfg!(target_os = "ios") {
+                            3.0 * 390.0 / min_side
+                        } else {
+                            scale
+                        };
                         out.events.push(ev(Key::MOUSE_X, KeyAction::Axis, d.x * g * look_scale));
                         out.events.push(ev(Key::MOUSE_Y, KeyAction::Axis, -d.y * g * look_scale));
                     }
@@ -680,7 +689,9 @@ pub(crate) fn overlay_system(
     let Ok(window) = windows.single() else { return };
     let (w, h) = (window.width(), window.height());
     if w <= 0.0 || h <= 0.0 { return; }
-    let l = &ctl.layout;
+    let mut fitted = ctl.layout.clone();
+    fitted.fit(w, h);
+    let l = &fitted;
     // The game deletes its entities on scene changes: respawn when there are no nodes.
     if parts.is_empty() {
         overlay.spawned = true;

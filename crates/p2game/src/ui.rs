@@ -149,6 +149,7 @@ pub(crate) fn ui_frame(
     scroll: Res<AccumulatedMouseScroll>,
     touches: Res<bevy::input::touch::Touches>,
     mut touch: ResMut<crate::touchctl::TouchCtl>,
+    mut was_focused: Local<bool>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
@@ -158,6 +159,10 @@ pub(crate) fn ui_frame(
         return;
     }
     let Ok(mut win) = windows.single_mut() else { return };
+    if *was_focused && !win.focused {
+        touch.release_all();
+    }
+    *was_focused = win.focused;
     let _t = crate::window::SysTimer::new("ui_frame");
     let (w, h) = (win.physical_width().max(1) as i32, win.physical_height().max(1) as i32);
     let dt = time.delta_secs().clamp(0.0, 0.2);
