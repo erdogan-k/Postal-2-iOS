@@ -251,6 +251,54 @@ static BOOL p2_has_game_data(void) {
 
 @end
 
+static NSMutableArray<NSString *> *p2_console_lines;
+static BOOL p2_console_showing;
+
+void p2_ios_show_console(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (p2_console_showing) return;
+        UIViewController *vc = nil;
+        for (UIWindow *window in UIApplication.sharedApplication.windows) {
+            if (window.isKeyWindow) { vc = window.rootViewController; break; }
+        }
+        while (vc.presentedViewController) vc = vc.presentedViewController;
+        if (!vc) return;
+        p2_console_showing = YES;
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Console"
+            message:@"Enter a game command" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+            field.placeholder = @"Command";
+            field.autocorrectionType = UITextAutocorrectionTypeNo;
+            field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        }];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+            p2_console_showing = NO;
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Enter" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSString *line = alert.textFields.firstObject.text;
+            @synchronized (UIApplication.sharedApplication) {
+                if (!p2_console_lines) p2_console_lines = [NSMutableArray array];
+                if (line.length) [p2_console_lines addObject:line];
+            }
+            p2_console_showing = NO;
+        }]];
+        [vc presentViewController:alert animated:YES completion:^{ [alert.textFields.firstObject becomeFirstResponder]; }];
+    });
+}
+
+int p2_ios_take_console(char *buffer, int capacity) {
+    if (!buffer || capacity < 2) return 0;
+    @synchronized (UIApplication.sharedApplication) {
+        if (!p2_console_lines.count) return 0;
+        NSString *line = p2_console_lines.firstObject;
+        [p2_console_lines removeObjectAtIndex:0];
+        const char *utf8 = line.UTF8String;
+        if (!utf8) return 0;
+        snprintf(buffer, capacity, "%s", utf8);
+        return (int)strlen(buffer);
+    }
+}
+
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         // Resolve Bevy's bundled assets from the application bundle on iOS.

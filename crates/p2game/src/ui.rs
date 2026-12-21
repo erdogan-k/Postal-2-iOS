@@ -184,7 +184,27 @@ pub(crate) fn ui_frame(
     // Touch controls: menus get taps as clicks, the game gets the stick, the buttons and look drags.
     // Physical pixels per logical point: the UI works in physical pixels, touches come in logical.
     let scale = win.physical_width() as f32 / win.width().max(1.0);
-    let touched = crate::touchctl::frame(&mut touch, &touches, (win.width(), win.height()), capture.captured, dt, scale, &mut |c: &str| ui.front.command_key(c));
+    let mut touched = crate::touchctl::frame(&mut touch, &touches, (win.width(), win.height()), capture.captured, dt, scale, &mut |c: &str| ui.front.command_key(c));
+    #[cfg(target_os = "ios")]
+    {
+        unsafe extern "C" {
+            fn p2_ios_show_console();
+            fn p2_ios_take_console(buffer: *mut std::ffi::c_char, capacity: i32) -> i32;
+        }
+        if touched.events.iter().any(|e| e.key == p2input::Key::TILDE) {
+            unsafe { p2_ios_show_console(); }
+            touched.events.retain(|e| e.key != p2input::Key::TILDE);
+        }
+        if let Some(pc) = sim.game.player_controller {
+            let mut buffer = [0u8; 4096];
+            let len = unsafe { p2_ios_take_console(buffer.as_mut_ptr().cast(), buffer.len() as i32) };
+            if len > 0 && (len as usize) < buffer.len() {
+                if let Ok(line) = std::str::from_utf8(&buffer[..len as usize]) {
+                    crate::frontend::exec_command(&mut sim.game.world.vm, pc, line);
+                }
+            }
+        }
+    }
     let had_touch_ev = !touched.events.is_empty();
     if !touched.execs.is_empty() {
         if let Some(pc) = sim.game.player_controller {
