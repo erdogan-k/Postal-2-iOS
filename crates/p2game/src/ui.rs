@@ -17,6 +17,10 @@ use p2canvas::natives;
 use p2canvas::{CanvasPlugin, HudCanvas};
 use uscript::vm::ObjId;
 
+#[cfg(target_os = "ios")]
+#[path = "ios_input.rs"]
+mod ios_input;
+
 /// Input state shared with the fly camera: true while a menu/screen/console owns input.
 #[derive(Resource, Default)]
 pub(crate) struct UiInput {
@@ -150,6 +154,7 @@ pub(crate) fn ui_frame(
     touches: Res<bevy::input::touch::Touches>,
     mut touch: ResMut<crate::touchctl::TouchCtl>,
     mut was_focused: Local<bool>,
+    #[cfg(target_os = "ios")] mut hardware: Local<ios_input::HardwareInput>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
@@ -166,7 +171,16 @@ pub(crate) fn ui_frame(
     let _t = crate::window::SysTimer::new("ui_frame");
     let (w, h) = (win.physical_width().max(1) as i32, win.physical_height().max(1) as i32);
     let dt = time.delta_secs().clamp(0.0, 0.2);
-    let mut events = p2input::bevy_map::collect_events(&keys, &mouse, motion.delta, scroll.delta.y, &[]);
+    #[cfg(target_os = "ios")]
+    let (native_keyboard, hardware_events, hardware_typed) =
+        hardware.frame(dt, capture.captured, win.focused, &|c| ui.front.command_key(c));
+    #[cfg(target_os = "ios")]
+    let empty_keys = ButtonInput::<KeyCode>::default();
+    #[cfg(target_os = "ios")]
+    let input_keys = if native_keyboard { &empty_keys } else { &*keys };
+    #[cfg(not(target_os = "ios"))]
+    let input_keys = &*keys;
+    let mut events = p2input::bevy_map::collect_events(input_keys, &mouse, motion.delta, scroll.delta.y, &[]);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let mut typed: Vec<char> = keys.get_just_pressed().filter_map(|k| keycode_char(*k, shift)).collect();
     let mut mouse_pos = win.cursor_position().map(|p| (p.x, p.y));
@@ -178,6 +192,11 @@ pub(crate) fn ui_frame(
         events.clear();
         typed.clear();
         mouse_pos = None;
+    }
+    #[cfg(target_os = "ios")]
+    {
+        events.extend(hardware_events);
+        if native_keyboard { typed = hardware_typed; }
     }
     let ui = &mut *ui;
     if let Some(drv) = ui.smoke.as_mut() {

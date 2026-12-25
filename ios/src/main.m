@@ -1,5 +1,6 @@
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
+#import <GameController/GameController.h>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <mach/mach.h>
@@ -14,6 +15,45 @@
 
 static char g_crash_log_path[1024] = {0};
 static atomic_int g_memory_warning_flag = 0;
+
+// Read the current hardware state so disconnects also release held inputs.
+int p2_ios_input_state(uint8_t *keys, int keyCount, float *axes, uint32_t *buttons) {
+    memset(keys, 0, (size_t)keyCount);
+    memset(axes, 0, 4 * sizeof(float));
+    *buttons = 0;
+    int flags = 0;
+    if (@available(iOS 14.0, *)) {
+        GCKeyboardInput *keyboard = GCKeyboard.coalescedKeyboard.keyboardInput;
+        if (keyboard) {
+            flags |= 1;
+            if (keyboard.isAnyKeyPressed) {
+                for (int code = 4; code < keyCount && code <= 231; code++) {
+                    keys[code] = [keyboard buttonForKeyCode:(GCKeyCode)code].isPressed ? 1 : 0;
+                }
+            }
+        }
+    }
+    GCExtendedGamepad *pad = nil;
+    for (GCController *controller in GCController.controllers) {
+        if (controller.extendedGamepad) { pad = controller.extendedGamepad; break; }
+    }
+    if (pad) {
+        flags |= 2;
+        axes[0] = pad.leftThumbstick.xAxis.value;
+        axes[1] = pad.leftThumbstick.yAxis.value;
+        axes[2] = pad.rightThumbstick.xAxis.value;
+        axes[3] = pad.rightThumbstick.yAxis.value;
+        GCControllerButtonInput *items[] = {
+            pad.buttonA, pad.buttonB, pad.buttonX, pad.buttonY,
+            pad.leftShoulder, pad.rightShoulder, pad.buttonOptions, pad.buttonMenu,
+            pad.leftThumbstickButton, pad.rightThumbstickButton,
+            pad.dpad.up, pad.dpad.down, pad.dpad.left, pad.dpad.right,
+            pad.leftTrigger, pad.rightTrigger
+        };
+        for (int i = 0; i < 16; i++) if (items[i].isPressed) *buttons |= (1u << i);
+    }
+    return flags;
+}
 
 int p2_ios_take_memory_warning(void) {
     return atomic_exchange(&g_memory_warning_flag, 0);
