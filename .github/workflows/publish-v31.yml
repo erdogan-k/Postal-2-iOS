@@ -1,0 +1,27 @@
+name: Publish iOS v31
+
+on:
+  push:
+    branches: [publish/ios-v31]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 51863038676 --repo "$GITHUB_REPOSITORY" -n postal2-ios-ipa --dir release
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create ios-v31 release/Postal2-iOS-v31-unsigned.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target 467f837f4c308cbe29b957a6630cd7eb9b144d6b \
+            --title "Postal 2 iOS v31" \
+            --notes "External keyboard and game controller support. Unsigned IPA. Physical device testing pending."
